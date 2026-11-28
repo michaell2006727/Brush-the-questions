@@ -90,6 +90,18 @@ Windows 开发者模式须开启，使普通终端可以创建 Tauri 打包所�
 
 测试包只显示环境检查页面，不包含题库、登录、AI 或刷题功能，也未安装到手机。重建可能改变哈希，届时以实际文件和验证输出为准。
 
+## 定版界面体验 APK
+
+体验版源码位于 `apps/android-preview/`。构建脚本将定版界面资源打包进 Android 应用，生成目录和安装包都在本地 `build/`。
+
+```powershell
+./scripts/build-android-preview.ps1
+```
+
+输出 `build/releases/brush-questions-ui-preview.apk`。手机端显示「个人刷题 · 体验版」，包名为 `com.brushquestions.uipreview`，使用独立的 ARM64 调试签名包。本包的本机 Excel 导入与练习用于体验测试，正式账号、服务端同步和 AI 服务仍待接入。
+
+0.1.1（版本号 1001）沿用 0.1.0 的包名与签名，可用下面的命令覆盖安装。浏览器触屏验证通过，iQOO 重点复测练习方式图标、答题卡和选项卡片的点按反馈。
+
 ## iQOO 真机连接
 
 真机调试时，用支持数据传输的 USB 线连接 iQOO，开启开发者选项和 USB 调试，在手机上确认授权，再执行：
@@ -98,9 +110,10 @@ Windows 开发者模式须开启，使普通终端可以创建 Tauri 打包所�
 . ./scripts/enter-env.ps1
 adb devices
 ./scripts/check-env.ps1 -RequireDevice
+adb install -r .\build\releases\brush-questions-ui-preview.apk
 ```
 
-设备须显示为 `device`；`unauthorized` 表示手机尚未授权。连接后记录型号、Android / OriginOS / WebView 版本和 CPU 架构。当前尚未完成真机连接与安装验收。
+设备须显示为 `device`；`unauthorized` 表示手机尚未授权。连接后记录型号、Android / OriginOS / WebView 版本和 CPU 架构。打开体验版，先检查底部导航和长题排版，再从手机「下载」目录导入 Excel，重开应用后确认题库仍可打开。iQOO（V2307A）已从 0.1.0 覆盖安装到 0.1.1（版本号 1001），确认首次安装时间保留且应用处于前台。三处 UI 修复的真机复测待完成。
 
 ## 保存范围与官方来源
 
