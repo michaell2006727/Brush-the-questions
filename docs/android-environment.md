@@ -173,6 +173,7 @@ Android 构建运行 `./scripts/build-android.ps1`。脚本先按锁文件安装
 | 实际启动 Axum 进程并发送 HTTP | 健康响应通过，112 次旧入口/未实现私有入口请求均为 404 |
 | Chrome 触屏、393×852 / 320×640、正式包 CSP | Vue 启动、四底栏、窄屏、声明页、定版题库→练习方式→返回通过；无页面错误、无外部请求 |
 | ARM64 Android 原生编译、Gradle APK 打包 | 通过 |
+| 已提交源码的干净归档重建 | `684bf91` 归档在 `build/framework-clean-684bf91/` 中验证，冻结安装、Vue 构建、5 项 Rust 测试、格式、Clippy、ARM64 APK 构建与签名全部通过；仅复用已安装工具和下载缓存，未复用 node_modules 或编译产物，无嵌套 Git 仓库、无开发修改 |
 | APK 签名与元数据 | v2 调试签名通过，包名/版本/ABI 与下表一致 |
 | iQOO 安装、启动和系统返回 | 待用户复核；本轮 `adb devices -l` 没有已连接设备，未安装 |
 | 真实业务、跨设备与正式签名发布 | 未实现/未执行，属于后续对应 Issue |
@@ -187,7 +188,7 @@ Android 构建运行 `./scripts/build-android.ps1`。脚本先按锁文件安装
 | 大小 | 267,378,433 字节（含调试原生库及定版体验资源） |
 | SHA-256 | `C47BA8ABC8B933F656960207E811BD59157DEB45733871C62BC7CE8267828274` |
 
-本地构建日志为 `build/logs/android-framework-build.log`，浏览器/HTTP 验证证据和截图位于 `build/framework-browser/`，均不上传 Git。重建可能改变 APK 哈希，以实际文件为准。
+本地构建日志为 `build/logs/android-framework-build.log`，浏览器/HTTP 验证证据和截图位于 `build/framework-browser/`，均不上传 Git。干净归档的 Android 日志为 `build/framework-clean-684bf91/build/logs/android-framework-build.log`。归档仅用于构建验证，后续开发继续在项目根目录进行。重建可能改变 APK 哈希，以实际文件为准。
 
 复核步骤：在 iQOO 安装此框架预览 APK，打开“个人刷题 · 框架预览”，确认空题库与开发预览提示；点击四个底栏，再打开“查看定版界面体验”，选择示例题库并确认练习方式页可打开，通过顶部“返回”回到框架页；最后检查“开源声明”。本轮不验证登录或题库同步。若使用 USB 安装：
 
