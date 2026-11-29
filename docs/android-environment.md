@@ -161,7 +161,7 @@ cargo run --locked -p brush-server
 
 服务启动后，另开终端验证 `Invoke-RestMethod http://127.0.0.1:3000/api/v1/health`。前端开发使用 `pnpm.cmd dev`；当前客户端不连接业务 API。普通用户没有服务器地址或供应商配置入口。
 
-Android 构建运行 `./scripts/build-android.ps1`。脚本先按锁文件安装依赖并完成前端类型检查/构建，再把源文件转换为 `build/android-framework/` 内的打包暂存工程，所有 Android 生成工程和 APK 均在 `build/`。暂存工程只用于打包，不是另一个开发目录；不要在其中开发。Rust 目标输出在 `build/cargo-target/`，界面产物在 `build/client-dist/`。新的依赖由根目录 `pnpm-lock.yaml` / `Cargo.lock` 固定；CI 使用干净 GitHub checkout 执行前端构建和 Rust 检查，其结果以对应 PR 的 Actions 状态为准。CI 未运行 Android 打包或真机测试。
+Android 构建运行 `./scripts/build-android.ps1`。脚本先按锁文件安装依赖并完成前端类型检查/构建，再把源文件转换为 `build/android-framework/` 内的打包暂存工程，所有 Android 生成工程和 APK 均在 `build/`。暂存工程只用于打包，不是另一个开发目录；不要在其中开发。Rust 目标输出在 `build/cargo-target/`，界面产物在 `build/client-dist/`。新的依赖由根目录 `pnpm-lock.yaml` / `Cargo.lock` 固定。当前 GitHub OAuth 授权没有 workflow 权限，新增 CI 配置被拒绝，因此本次不上传工作流，也不声称 GitHub CI 通过；使用本地已提交源码的干净归档在 `build/` 内完成验证。
 
 ### 本轮验证与交付
 
