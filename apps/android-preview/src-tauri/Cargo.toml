@@ -1,0 +1,16 @@
+[package]
+name = "brush-questions-ui-preview"
+version = "0.1.1"
+edition = "2021"
+
+[lib]
+name = "brush_questions_ui_preview_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "=2.6.3"
+
+[dependencies]
+tauri = "=2.11.5"
+
+[workspace]

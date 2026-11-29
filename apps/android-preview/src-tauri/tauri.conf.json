@@ -1,0 +1,11 @@
+{
+  "productName": "个人刷题 · 体验版",
+  "version": "0.1.1",
+  "identifier": "com.brushquestions.uipreview",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "windows": [{ "title": "个人刷题 · 体验版", "backgroundColor": "#F3F4F7" }],
+    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+  },
+  "bundle": { "active": false }
+}
