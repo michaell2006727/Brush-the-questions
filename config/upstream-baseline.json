@@ -7,43 +7,43 @@
   "files": [
     {
       "source": "packages/shared/src/types.ts",
-      "sourceSha256": "7a700eb5218bbfcb0059fb00047a2f6d4b98685a5303cb583e6c7e1f7b7e34fb",
+      "sourceSha256": "99f3d9ec55d17eb27b400be8738df9d89d5d7d51cc052f85fb24b43dbd53d06f",
       "target": "packages/shared/src/types.ts",
       "changes": "Retain only QuestionType and Difficulty; all business and credential contracts excluded."
     },
     {
       "source": "packages/core/src/exam/types.rs",
-      "sourceSha256": "01646fa944f26a284e2159153bdc3d44941b8acf67311685afb5c0f20a508269",
+      "sourceSha256": "04baa7353bcda2de8a2515121f19c3d2658561120c0be5c03d6a4c6a13340dff",
       "target": "packages/model/src/lib.rs",
       "changes": "Retain only strict QuestionType and Difficulty; all lenient coercion and generation parameters excluded."
     },
     {
       "source": "frontend/vite.config.ts",
-      "sourceSha256": "b8808a7adaf6ddcb72675d53988fe6cd4625c5e773f3cb950d515489941ca0a8",
+      "sourceSha256": "9a1bd68ee5fb65b6da34449678cd32b871ddd0c2f1048af57852b020fe3d2bc1",
       "target": "apps/android/vite.config.ts",
       "changes": "Minimal Vue build configuration; remove OCR hooks, external plugins and API proxy."
     },
     {
       "source": "src-tauri/src/lib.rs",
-      "sourceSha256": "383a52021a1233199b6b1a576004888e4d9c2c8dba3ac8a2bbd6350729d41c6b",
+      "sourceSha256": "5cff382f2326c96e26e1961f259a54b26e0db952de15424db0b1ce62403ae4d4",
       "target": "apps/android/src-tauri/src/lib.rs",
       "changes": "Minimal Tauri bootstrap; exclude every upstream command, plugin, MCP, CLI and OTA hook."
     },
     {
       "source": "packages/server/src/main.rs",
-      "sourceSha256": "d0c944a19e32f2d9f09c89c096f1186e40d83c2b70db3d37c58d9af8a8459469",
+      "sourceSha256": "1fc73af18ae150a6469cab5f829877cff14219baad07148b3e4b4ee8ea69bfd0",
       "target": "packages/server/src/lib.rs",
       "changes": "Axum router skeleton; replace all upstream routes with public health-only allowlist."
     },
     {
       "source": "LICENSE",
-      "sourceSha256": "6d1d968fb225eca367cb7f0b8831ab012a35d92b547e945e17ef8e7b05c3e5cc",
+      "sourceSha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
       "target": "LICENSE",
       "changes": "Unmodified upstream license."
     },
     {
       "source": "THIRD_PARTY_LICENSES.csv",
-      "sourceSha256": "518c8d93b703f4cd1b12a4e82b17bc3b3da46dad2762efd30c8083f8c7ff4be2",
+      "sourceSha256": "b6ccab3c4a1a2df68f1bf0785340b02f03ea317ef89adb04cd6e28d524ba58a0",
       "target": "THIRD_PARTY_LICENSES.csv",
       "changes": "Unmodified historical upstream dependency notice."
     }
@@ -148,5 +148,6 @@
   "deferredReuse": [
     "packages/core/src/parser (review per later import Issue; not linked now)",
     "packages/core/src/exam/explain.rs (manual explanation only, reviewed later)"
-  ]
+  ],
+  "hashFormat": "SHA-256 of canonical upstream Git blob bytes (before checkout line-ending conversion)"
 }
