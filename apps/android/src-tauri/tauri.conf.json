@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "个人刷题 · 框架预览",
+  "version": "0.2.0",
+  "identifier": "com.brushquestions.app",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build",
+    "devUrl": "http://localhost:5273",
+    "frontendDist": "../../../build/client-dist"
+  },
+  "app": {
+    "windows": [{ "title": "个人刷题", "backgroundColor": "#FFFFFF" }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "capabilities": []
+    }
+  },
+  "bundle": { "active": false }
+}

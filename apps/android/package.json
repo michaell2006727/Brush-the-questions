@@ -1,0 +1,26 @@
+{
+  "name": "@brush/android",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare-preview": "node ../../scripts/prepare-preview.mjs",
+    "dev": "pnpm prepare-preview && vite --host 127.0.0.1",
+    "build": "pnpm prepare-preview && vue-tsc --noEmit && vite build",
+    "type-check": "vue-tsc --noEmit",
+    "preview": "vite preview --host 127.0.0.1",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@brush/shared": "workspace:*",
+    "vue": "3.5.38"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.4",
+    "@types/node": "24.13.2",
+    "@vitejs/plugin-vue": "6.0.7",
+    "typescript": "~6.0.0",
+    "vite": "8.0.16",
+    "vue-tsc": "3.3.5"
+  }
+}

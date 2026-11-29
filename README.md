@@ -4,15 +4,15 @@
 
 **把自己的题目文档，整理成随时能练的个人题库。**
 
-Android 应用 · 原题导入 · 人工校对 · 服务器同步 · 按需 AI 讲解
+Android 应用 · 原题导入 · 按需编辑 · 服务器同步 · 按需 AI 讲解
 
 [产品需求](PRD.md) · [开发环境](docs/android-environment.md) · [协作规范](AGENTS.md)
 
 </div>
 
-> **项目阶段：开发环境已就绪，业务功能待开发。**
+> **项目阶段：定版体验界面已合并，排期 01 最小工程已接入；服务器业务待开发。**
 >
-> 已完成 ARM64 原生编译、最小 Tauri Android APK 打包与签名验证。当前测试包仅用于检查工具链，不是可用的刷题应用；尚未引入 Exameow 业务源码，也未完成手机业务验收。
+> 已建立 Vue 3 / TypeScript / Tauri Android 客户端、Axum 健康检查服务和共享题型枚举，固定 Exameow 基线并保留开源声明。定版界面仍为示例/本地体验；注册登录、服务器题库与同步尚未实现。验证与设备验收状态见 [环境说明](docs/android-environment.md#排期-01最小工程)。
 
 ## 项目介绍
 
@@ -42,8 +42,8 @@ Brush-the-questions 是基于 [Exameow](https://github.com/heshengtao/exameow) �
 ```mermaid
 flowchart LR
     A[上传题目文档] --> B[解析 / OCR / 原题提取]
-    B --> C[人工校对与来源核验]
-    C --> D[确认入库]
+    B --> C[自动质量检查与异常标记]
+    C --> D[直接生成题库]
     D --> E[练习 / 错题复习 / 模考]
     E --> F[按需 AI 讲解]
 ```
@@ -61,9 +61,9 @@ flowchart LR
 
 | 层次 | 选型 | 当前状态 |
 |---|---|---|
-| 应用界面 | Vue 3、TypeScript、Pinia | 已确定方案，业务源码尚未引入 |
-| 手机应用 | Tauri / Android | 最小 ARM64 APK 构建与签名验证通过 |
-| 业务后端 | Rust、Axum | 计划扩展 Exameow 自托管后端，尚未实现 |
+| 应用界面 | Vue 3、TypeScript | 已接入最小工程与既有定版体验入口；业务待接通 |
+| 手机应用 | Tauri / Android | 独立应用骨架与构建脚本已建立；真机业务待验收 |
+| 业务后端 | Rust、Axum | 仅健康检查，未挂载业务或上游 AI / MCP / 公开考试入口 |
 | 数据保存 | SQLite + 持久化文件目录 | 计划保存题库、记录、原件及图片，尚未实现 |
 | AI 接入 | 后端调用可配置供应商 | 提取与讲解接口分离，尚未实现 |
 | 后续部署 | Docker Compose、HTTPS | 后端部署阶段使用，当前未配置 |
@@ -73,7 +73,7 @@ flowchart LR
 
 ### 为什么 GitHub 显示 PowerShell？
 
-GitHub 的 Languages 栏根据仓库中已提交的代码文件统计。目前主要代码是 `scripts/` 中的 `.ps1` 环境脚本，Vue、TypeScript 和 Rust 业务源码尚未引入，因此当前统计显示 PowerShell。
+GitHub 的 Languages 栏根据仓库中已提交的代码文件统计。项目初期主要代码是 `scripts/` 中的 `.ps1` 环境脚本，曾显示 PowerShell。当前功能分支已接入 Vue、TypeScript 和 Rust 最小工程；默认分支的统计会在合并后随实际文件更新。
 
 这反映的是仓库当前内容；项目的应用与后端选型见上表。业务源码推送并合并到默认分支后，统计会随实际代码更新。统计机制参见 [GitHub 官方说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-repository-languages)。
 
@@ -85,7 +85,8 @@ GitHub 的 Languages 栏根据仓库中已提交的代码文件统计。目前�
 | Node / JDK / Rust / Android SDK、NDK / MSVC | 环境已配置并验证 |
 | Windows 符号链接、ARM64 原生编译 | 已通过 |
 | 最小 Tauri APK 打包与签名校验 | 已通过，仅环境测试包 |
-| Exameow 源码集成与刷题业务 | 待开发 |
+| Exameow 固定基线与最小框架 | 排期 01 已接入；验证和用户验收见环境说明 |
+| 注册登录、题库存储与刷题业务 | 按后续 Issue 逐项开发 |
 | 真实文档、服务器同步与 iQOO 业务验收 | 待执行 |
 
 环境验证通过不代表导入、判分、同步或 AI 功能已完成。目前没有正式应用下载，也未部署可用的刷题服务。
@@ -108,6 +109,22 @@ GitHub 的 Languages 栏根据仓库中已提交的代码文件统计。目前�
 
 克隆仓库不会自动安装 SDK、NDK、JDK 或 MSVC。具体版本、目录、配置示例和真机连接方法以环境文档为准。
 
+## 最小工程使用
+
+准备 Android 环境后，在项目根目录执行：
+
+```powershell
+. ./scripts/enter-env.ps1
+pnpm.cmd install --frozen-lockfile
+pnpm.cmd build
+cargo test --locked
+cargo run --locked -p brush-server
+# 另开终端构建 Android 框架预览包
+./scripts/build-android.ps1
+```
+
+服务默认仅监听 `127.0.0.1:3000`，健康检查为 `/api/v1/health`；无业务 API。界面开发使用 `pnpm.cmd dev`。构建产物、日志和 Android 生成工程均在已忽略的 `build/`；依赖在已忽略的 `node_modules/`。安装包为开发调试签名，不是正式发布包。
+
 ## 仓库内容
 
 ```text
@@ -117,6 +134,12 @@ Brush-the-questions/
 ├── AGENTS.md                   项目协作与安全规范
 ├── config/                     工具版本与本机配置示例
 ├── docs/android-environment.md 当前环境使用说明
+├── apps/android/               Vue / Tauri Android 最小客户端
+├── apps/android-preview/       已定版体验界面与设计图
+├── packages/                   共享题型枚举、Rust 模型和 Axum 服务
+├── Cargo.toml / Cargo.lock     Rust workspace 与锁文件
+├── pnpm-workspace.yaml         前端工作区；依赖由 pnpm-lock.yaml 固定
+├── LICENSE / NOTICE            许可证与上游归属
 ├── scripts/                    环境激活、检查和构建验证脚本
 │   └── fixtures/               最小检查工程的依赖锁文件
 └── rust-toolchain.toml          固定 Rust 工具链版本
@@ -133,10 +156,10 @@ Brush-the-questions/
 3. 完成各类练习、错题、收藏、AI 讲解与跨客户端续做。
 4. 完成模考、导出、备份恢复、服务器部署及 iQOO 真机验收。
 
-具体依赖、范围和发布门槛以 [PRD](PRD.md) 为准；当前仅完成环境准备，业务开发等待后续授权。
+具体依赖、范围和发布门槛以 [PRD](PRD.md) 为准；目前按 GitHub Issue 逐项实现；上一项经用户复核并合并后再开始下一项。
 
 ## 上游与开源声明
 
 本项目基于 [heshengtao/exameow](https://github.com/heshengtao/exameow) 的公开架构与移动应用能力规划改造，感谢原项目作者和贡献者。
 
-Exameow 采用 Apache-2.0。正式引入其源码时，须保留上游许可证、版权与第三方声明，并记录基线提交及修改；当前仓库尚未引入其业务源码。
+Exameow 采用 Apache-2.0。当前固定基线为 `17246a51fa81463b51bdedb62371f6a7e7c477d0`，只选择性复用题型枚举和最小框架。原始 `LICENSE`、`THIRD_PARTY_LICENSES.csv` 保留，归属见 `NOTICE`，文件来源、原始哈希、修改与停用入口清单见 `config/upstream-baseline.json`。上游导入、练习、AI 与服务器业务模块尚未引入。

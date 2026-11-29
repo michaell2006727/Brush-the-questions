@@ -1,0 +1,14 @@
+{
+  "name": "brush-the-questions",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "scripts": {
+    "dev": "pnpm --filter @brush/android dev",
+    "build": "pnpm --filter @brush/android build",
+    "type-check": "pnpm --filter @brush/android type-check",
+    "tauri": "pnpm --filter @brush/android tauri"
+  },
+  "engines": { "node": ">=24.12.0" }
+}

@@ -1,0 +1,152 @@
+{
+  "repository": "https://github.com/heshengtao/exameow",
+  "commit": "17246a51fa81463b51bdedb62371f6a7e7c477d0",
+  "issue": 2,
+  "license": "Apache-2.0",
+  "upstreamNoticePresent": false,
+  "files": [
+    {
+      "source": "packages/shared/src/types.ts",
+      "sourceSha256": "7a700eb5218bbfcb0059fb00047a2f6d4b98685a5303cb583e6c7e1f7b7e34fb",
+      "target": "packages/shared/src/types.ts",
+      "changes": "Retain only QuestionType and Difficulty; all business and credential contracts excluded."
+    },
+    {
+      "source": "packages/core/src/exam/types.rs",
+      "sourceSha256": "01646fa944f26a284e2159153bdc3d44941b8acf67311685afb5c0f20a508269",
+      "target": "packages/model/src/lib.rs",
+      "changes": "Retain only strict QuestionType and Difficulty; all lenient coercion and generation parameters excluded."
+    },
+    {
+      "source": "frontend/vite.config.ts",
+      "sourceSha256": "b8808a7adaf6ddcb72675d53988fe6cd4625c5e773f3cb950d515489941ca0a8",
+      "target": "apps/android/vite.config.ts",
+      "changes": "Minimal Vue build configuration; remove OCR hooks, external plugins and API proxy."
+    },
+    {
+      "source": "src-tauri/src/lib.rs",
+      "sourceSha256": "383a52021a1233199b6b1a576004888e4d9c2c8dba3ac8a2bbd6350729d41c6b",
+      "target": "apps/android/src-tauri/src/lib.rs",
+      "changes": "Minimal Tauri bootstrap; exclude every upstream command, plugin, MCP, CLI and OTA hook."
+    },
+    {
+      "source": "packages/server/src/main.rs",
+      "sourceSha256": "d0c944a19e32f2d9f09c89c096f1186e40d83c2b70db3d37c58d9af8a8459469",
+      "target": "packages/server/src/lib.rs",
+      "changes": "Axum router skeleton; replace all upstream routes with public health-only allowlist."
+    },
+    {
+      "source": "LICENSE",
+      "sourceSha256": "6d1d968fb225eca367cb7f0b8831ab012a35d92b547e945e17ef8e7b05c3e5cc",
+      "target": "LICENSE",
+      "changes": "Unmodified upstream license."
+    },
+    {
+      "source": "THIRD_PARTY_LICENSES.csv",
+      "sourceSha256": "518c8d93b703f4cd1b12a4e82b17bc3b3da46dad2762efd30c8083f8c7ff4be2",
+      "target": "THIRD_PARTY_LICENSES.csv",
+      "changes": "Unmodified historical upstream dependency notice."
+    }
+  ],
+  "serverRoutes": {
+    "source": "packages/server/src/main.rs",
+    "excluded": [
+      "/api/models",
+      "/api/generate",
+      "/api/answer",
+      "/api/judge",
+      "/api/explain",
+      "/api/search",
+      "/api/fetch",
+      "/api/chat",
+      "/api/export",
+      "/api/export/xlsx",
+      "/api/config/save",
+      "/api/config/load",
+      "/api/config/server",
+      "/api/exam/publish",
+      "/api/exam/code/{code}",
+      "/api/exam/code/{code}/media/{id}",
+      "/api/exam/code/{code}/submit",
+      "/api/exam/code/{code}/results",
+      "/api/exam/code/{code}/report",
+      "/api/exam/admin/reports",
+      "/api/exam/admin/code/{code}",
+      "/api/exam/admin/code/{code}/restore",
+      "/api/exam/admin/token"
+    ],
+    "active": [
+      "GET /api/v1/health"
+    ],
+    "staticFallback": false,
+    "corsWildcard": false
+  },
+  "tauriCommands": {
+    "source": "src-tauri/src/lib.rs",
+    "excluded": [
+      "greet",
+      "get_models",
+      "generate_exam",
+      "answer_question",
+      "judge_answer",
+      "explain_question",
+      "web_search",
+      "fetch_pages",
+      "chat_with_ai",
+      "cancel_ai_request",
+      "parse_file_text",
+      "parse_file_bytes",
+      "export_csv",
+      "export_xlsx",
+      "export_xlsx_data",
+      "write_file",
+      "save_to_cache",
+      "save_to_downloads",
+      "save_config",
+      "load_config",
+      "mcp_info",
+      "mcp_set_enabled",
+      "mcp_regenerate_token",
+      "cli::cli_status",
+      "cli::install_cli",
+      "cli::uninstall_cli",
+      "skills::skill_status",
+      "skills::skill_install",
+      "skills::skill_uninstall",
+      "open_app_settings",
+      "capture_screen",
+      "check_screen_permission",
+      "request_screen_permission",
+      "open_screen_recording_settings",
+      "frontend_log",
+      "create_record_windows",
+      "close_record_windows",
+      "resize_record_overlay",
+      "ota::ota_check",
+      "ota::ota_download",
+      "ota::ota_notify_ready",
+      "ota::ota_current",
+      "ota::ota_reset"
+    ],
+    "active": []
+  },
+  "excludedModules": [
+    "packages/core/src/ai",
+    "packages/core/src/exam/answer.rs",
+    "packages/core/src/exam/judge.rs",
+    "packages/core/src/exam/prompt.rs",
+    "packages/core/src/search.rs",
+    "packages/core/src/fetch.rs",
+    "packages/mcp",
+    "packages/cli",
+    "packages/server/src/relay.rs",
+    "packages/server/src/mcp.rs",
+    "frontend/src (entire upstream UI and local-storage business flow)",
+    "workers",
+    "plugins/screenrecord"
+  ],
+  "deferredReuse": [
+    "packages/core/src/parser (review per later import Issue; not linked now)",
+    "packages/core/src/exam/explain.rs (manual explanation only, reviewed later)"
+  ]
+}
