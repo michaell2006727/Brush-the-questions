@@ -17,3 +17,22 @@ nav { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px soli
 nav button { border: 0; background: transparent; color: #666; min-height: 48px; border-radius: 10px; }
 nav button[aria-current] { color: #fff; background: #171717; }
 :focus-visible { outline: 2px solid #171717; outline-offset: 3px; }
+.account-entry,.back-link { border:0; background:transparent; color:inherit; font:inherit; min-height:44px; padding:4px 0; }
+header { align-items:center; padding-block:12px; }
+.primary { display:block; width:100%; min-height:44px; border:0; border-radius:24px; background:#171717; color:#fff; font-size:16px; font-weight:600; margin-top:20px; }
+button:disabled { opacity:.55; cursor:wait; }
+.account-screen { flex:1; background:#f3f4f7; padding:16px; padding-bottom:calc(24px + env(safe-area-inset-bottom)); }
+.back-link { margin:0 8px 12px; }
+.account-form { padding:20px 15px; border-radius:18px; background:#fafbfc; box-shadow:0 6px 18px #1010100a; display:flex; flex-direction:column; gap:12px; }
+.account-form h1 { font-size:27px; margin:0; }
+.login-field { display:flex; align-items:center; gap:9px; min-height:47px; padding:0 10px; border:1px solid #dce0e6; border-radius:11px; background:#fff; }
+.login-field input { flex:1; min-width:0; width:100%; border:0; background:transparent; font:inherit; font-size:16px; min-height:44px; }
+.login-field svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.5; flex-shrink:0; }
+.eye { display:grid; place-items:center; border:0; background:transparent; color:inherit; min-width:38px; min-height:44px; }
+.account-form .primary { margin-top:0; }
+.account-alt { text-align:center; color:#666; font-size:14px; }
+.account-alt button { color:#171717; font-weight:600; border:0; background:transparent; min-height:44px; }
+.account-form .hint { margin:0; font-size:12px; }
+.form-error { color:#a52a2a; font-size:14px; margin:0; line-height:1.7; }
+.feedback { display:block; padding:12px 0; line-height:1.7; font-size:14px; }
+.license-text { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.7; }
