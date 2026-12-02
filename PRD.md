@@ -1,5 +1,14 @@
 # 个人手机刷题软件 PRD
 
+## 2026-11-29 排期 01：上游基线与最小工程
+
+- 本次开发关联 [Issue #2](https://github.com/michaell2006727/Brush-the-questions/issues/2)，基于已合并的定版体验界面；固定 Exameow `17246a51fa81463b51bdedb62371f6a7e7c477d0`。接入最小 Vue 3 / TypeScript / Tauri Android / Axum 工程及上游题型枚举，保留许可证、第三方声明与来源差异清单。
+- AC-29 本轮只验收工程可构建、定版体验资源可随包复用，以及越界入口未挂载。服务端仅开放 `GET /api/v1/health`；无私人业务 API、静态文件服务、通配 CORS、AI 调用、MCP 或公开考试。客户端无上游 Tauri 命令及供应商配置。
+- 新工程的定版体验入口仍使用示例和本机数据，与正式功能区分；它不代表服务器存储、注册登录、导入或判分已经实现。框架预览使用独立包名 `com.brushquestions.app`，不覆盖已有 `com.brushquestions.uipreview` 体验包。正式签名、登录凭据和真机业务按对应后续 Issue 验收。
+- 构建与测试命令、来源归属、差异及本轮验证记录统一维护于 [Android 环境说明](docs/android-environment.md#排期-01最小工程)，机器可读基线见 `config/upstream-baseline.json`。本轮不替代 AC-29 完整真机验收。
+- 排期 02（[Issue #3](https://github.com/michaell2006727/Brush-the-questions/issues/3)）须在本项测试通过、用户复核并实际合并至 GitHub main 后启动。范围为注册、登录、退出撤销、会话过期及页面恢复、安全凭据存储；不提前在本分支实现。
+
+
 ## 2026-11-23 最新 UI 与账号入口修订
 
 - 定版界面已构建独立的 ARM64 Android 体验 APK（`com.brushquestions.uipreview`）。0.1.1 修复练习方式图标闪烁、答题卡当前题外框和系统蓝色点按高亮。浏览器触屏回归、打包与签名已通过，iQOO 已从 0.1.0 覆盖安装到 0.1.1 并启动。三处修复的后续真机复测结论尚未记录。构建和安装流程见 [Android 环境说明](docs/android-environment.md)。
@@ -57,7 +66,7 @@
 | 产品负责人 / 验收人 | 项目使用者；最终由用户确认 |
 | 产品形态 | 首版 Android 可安装应用，连接个人自托管服务器；安装包内置界面资源；iOS 后续支持 |
 | 基础项目 | Exameow：Vue 3 + Tauri 移动客户端 + Rust/Axum 自托管服务 |
-| 当前阶段 | 需求及协作规范、Android 开发环境已建立；最小测试 APK 构建与签名验证通过；尚未实现业务、部署或完成设备验收 |
+| 当前阶段 | 定版体验界面已合并；排期 01 最小工程与上游题型枚举已接入，本地构建与边界验证通过，待用户复核；尚未实现服务器业务或部署，真机业务待验收 |
 | 仓库 | <https://github.com/michaell2006727/Brush-the-questions> |
 
 > 产品原则：保留文档原题和原答案。AI 只整理已有题目、按需讲解，不生成新题，不补答案，不覆盖原答案或人工修订。
@@ -558,7 +567,7 @@ AI 接收的选中文档/题目内容会发送给所配置供应商，首次启�
 
 ## 19. 技术方案与上游改造
 
-上游参考基线为 [Exameow 提交 17246a5](https://github.com/heshengtao/exameow/tree/17246a51fa81463b51bdedb62371f6a7e7c477d0)。正式引入源码前须统一锁定版本并复核，现有源码核查不能代替完整上游构建或真机验证。
+上游参考基线为 [Exameow 提交 17246a5](https://github.com/heshengtao/exameow/tree/17246a51fa81463b51bdedb62371f6a7e7c477d0)。排期 01 已按此提交选择性接入题型枚举和最小启动结构，来源、哈希与改动见 `config/upstream-baseline.json`；其余上游业务模块尚未引入。最小工程检查不能代替完整上游构建或真机业务验证。
 
 | 基线中的能力 | 本项目需要的改造 |
 |---|---|

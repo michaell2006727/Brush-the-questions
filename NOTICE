@@ -1,0 +1,18 @@
+Brush-the-questions
+
+This product includes code derived from Exameow by heshengtao and its
+contributors: https://github.com/heshengtao/exameow
+Baseline: 17246a51fa81463b51bdedb62371f6a7e7c477d0
+Upstream license: Apache License, Version 2.0 (see LICENSE).
+Original authors retain their copyright and attribution.
+
+Modified files identify their origin and changes in source comments.
+The exact upstream LICENSE and THIRD_PARTY_LICENSES.csv are preserved.
+The upstream baseline contains no NOTICE file; this notice was added by
+Brush-the-questions to record the attribution for the selected code.
+The upstream CSV is an unmodified historical inventory, not a statement
+that every listed upstream dependency is shipped in this product.
+Current dependencies are recorded in pnpm-lock.yaml and Cargo.lock.
+
+The existing Android UI preview is Brush-the-questions project material;
+it is not copied from the Exameow interface.

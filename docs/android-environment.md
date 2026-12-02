@@ -127,3 +127,73 @@ GitHub 保存当前文档、脚本、版本配置、配置示例和依赖锁文�
 - [Windows 开发者模式](https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode)
 
 Command-line Tools ZIP 已按 Google 清单 SHA-1 `57d04f2d75eb8e8fffc5000a987e5de4b5a63e9d` 校验；rustup-init 和 Gradle ZIP 已按官方 SHA-256 校验，Gradle 摘要保存在版本配置中。SDK/NDK 使用 Google 官方 CLI 安装。
+
+## 排期 01：最小工程
+
+2026-11-29，关联 GitHub Issue #2（PRD MOB-01 / AC-29）。本轮只接入工程和上游题型枚举，未接通注册登录、私人题库、服务器同步或真实 AI 服务。
+
+### 来源、归属与边界
+
+Exameow 固定提交为 `17246a51fa81463b51bdedb62371f6a7e7c477d0`。`config/upstream-baseline.json` 记录复用文件、原文件 SHA-256、目标文件、修改说明、全部原服务端路由与 Tauri 命令的停用清单。原 `LICENSE` 和 `THIRD_PARTY_LICENSES.csv` 原样保留；此基线没有 NOTICE，本项目新增 NOTICE 说明归属。声明随 APK 的界面资源一起打包，并提供“开源声明”入口。
+
+| 位置 | 归属与本轮差异 |
+|---|---|
+| `packages/shared/src/types.ts`、`packages/model/src/lib.rs` | 选取上游 QuestionType / Difficulty；保留五种题型、序列化名称与中文标签，移除编题参数及宽松猜测型反序列化 |
+| `apps/android/vite.config.ts`、Tauri 启动、Axum 路由 | 改造上游最小启动结构；前端仅保留 Vue 构建，客户端不注册上游命令或插件，后端仅允许健康检查 |
+| `apps/android/src/`、构建脚本、服务健康响应 | 本项目最小框架实现；未复制上游业务 UI、供应商设置或本地业务存储分流 |
+| `apps/android-preview/` | 本项目此前定版的界面与本地示例，构建时复用，保持单一源码；在入口和体验页标明示例/本机数据 |
+
+服务端只挂载 `GET /api/v1/health`，返回状态、版本与 API 版本。不提供静态目录、文件下载、私人 API、AI、搜索、聊天、MCP、公开考试或通配 CORS。默认监听回环地址，环境变量 `BRUSH_LISTEN` 可由开发者更改；当前没有部署和 HTTPS 服务。原解析器只完成入口审计，未编译或接入，后续导入 Issue 再按格式复用。
+
+### 可重现命令
+
+准备本文件前述工具和 `build/environment.json` 后，在项目根目录运行：
+
+```powershell
+. ./scripts/enter-env.ps1
+pnpm.cmd install --frozen-lockfile
+pnpm.cmd build
+cargo fmt --all --check
+cargo test --locked
+cargo clippy --locked -- -D warnings
+cargo run --locked -p brush-server
+```
+
+服务启动后，另开终端验证 `Invoke-RestMethod http://127.0.0.1:3000/api/v1/health`。前端开发使用 `pnpm.cmd dev`；当前客户端不连接业务 API。普通用户没有服务器地址或供应商配置入口。
+
+Android 构建运行 `./scripts/build-android.ps1`。脚本先按锁文件安装依赖并完成前端类型检查/构建，再把源文件转换为 `build/android-framework/` 内的打包暂存工程，所有 Android 生成工程和 APK 均在 `build/`。暂存工程只用于打包，不是另一个开发目录；不要在其中开发。Rust 目标输出在 `build/cargo-target/`，界面产物在 `build/client-dist/`。新的依赖由根目录 `pnpm-lock.yaml` / `Cargo.lock` 固定。当前 GitHub OAuth 授权没有 workflow 权限，新增 CI 配置被拒绝，因此本次不上传工作流，也不声称 GitHub CI 通过；使用本地已提交源码的干净归档在 `build/` 内完成验证。
+
+### 本轮验证与交付
+
+| 检查 | 2026-11-29 本地结果 |
+|---|---|
+| 锁文件安装、Vue 类型检查、Vite 生产构建 | 通过 |
+| `cargo fmt --all --check`、`cargo clippy --locked -- -D warnings` | 通过 |
+| `cargo test --locked` | 5 项通过：共享题型、非法题型拒绝、健康响应、越界路由、健康接口拒绝写入 |
+| 实际启动 Axum 进程并发送 HTTP | 健康响应通过，112 次旧入口/未实现私有入口请求均为 404 |
+| Chrome 触屏、393×852 / 320×640、正式包 CSP | Vue 启动、四底栏、窄屏、声明页、定版题库→练习方式→返回通过；无页面错误、无外部请求 |
+| ARM64 Android 原生编译、Gradle APK 打包 | 通过 |
+| 已提交源码的干净归档重建 | `684bf91` 归档在 `build/framework-clean-684bf91/` 中验证，冻结安装、Vue 构建、5 项 Rust 测试、格式、Clippy、ARM64 APK 构建与签名全部通过；仅复用已安装工具和下载缓存，未复用 node_modules 或编译产物，无嵌套 Git 仓库、无开发修改 |
+| APK 签名与元数据 | v2 调试签名通过，包名/版本/ABI 与下表一致 |
+| iQOO 安装、启动和系统返回 | 待用户复核；本轮 `adb devices -l` 没有已连接设备，未安装 |
+| 真实业务、跨设备与正式签名发布 | 未实现/未执行，属于后续对应 Issue |
+
+| 框架预览 APK | 值 |
+|---|---|
+| 文件 | `build/releases/brush-questions-framework-0.2.0-arm64-debug.apk` |
+| 包名 | `com.brushquestions.app`（独立于既有 `com.brushquestions.uipreview`，不会覆盖该体验包） |
+| 版本 | 0.2.0 / versionCode 2000 |
+| ABI / target SDK | 仅 arm64-v8a / 36 |
+| 签名与用途 | Android 调试签名，仅用于框架复核；后续正式签名需单独确立 |
+| 大小 | 267,378,433 字节（含调试原生库及定版体验资源） |
+| SHA-256 | `C47BA8ABC8B933F656960207E811BD59157DEB45733871C62BC7CE8267828274` |
+
+本地构建日志为 `build/logs/android-framework-build.log`，浏览器/HTTP 验证证据和截图位于 `build/framework-browser/`，均不上传 Git。干净归档的 Android 日志为 `build/framework-clean-684bf91/build/logs/android-framework-build.log`。归档仅用于构建验证，后续开发继续在项目根目录进行。重建可能改变 APK 哈希，以实际文件为准。
+
+复核步骤：在 iQOO 安装此框架预览 APK，打开“个人刷题 · 框架预览”，确认空题库与开发预览提示；点击四个底栏，再打开“查看定版界面体验”，选择示例题库并确认练习方式页可打开，通过顶部“返回”回到框架页；最后检查“开源声明”。本轮不验证登录或题库同步。若使用 USB 安装：
+
+```powershell
+adb install -r .\build\releases\brush-questions-framework-0.2.0-arm64-debug.apk
+```
+
+排期 01 经用户复核并实际合并 GitHub main 后，才从最新 main 创建排期 02 的“功能-注册登录与会话”分支。
