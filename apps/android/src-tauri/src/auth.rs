@@ -225,6 +225,16 @@ pub async fn auth_restore(
 }
 
 #[tauri::command]
+pub async fn library_list(state: tauri::State<'_, AuthState>) -> Result<Value, AuthError> {
+    let session = state.session.lock().await;
+    let token = session
+        .as_ref()
+        .and_then(|record| record["token"].as_str())
+        .ok_or_else(|| AuthError::new("UNAUTHORIZED"))?;
+    state.request("api/v1/banks", None, Some(token)).await
+}
+
+#[tauri::command]
 pub async fn auth_logout(
     app: AppHandle,
     state: tauri::State<'_, AuthState>,
