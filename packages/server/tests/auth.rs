@@ -1,0 +1,347 @@
+use axum::{
+    body::Body,
+    extract::ConnectInfo,
+    http::{Request, StatusCode},
+    Router,
+};
+use brush_server::{auth::AuthStore, authenticated_app};
+use http_body_util::BodyExt;
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::{
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc,
+    },
+};
+use tower::ServiceExt;
+
+fn fixture() -> (Router, Arc<AtomicI64>) {
+    let clock = Arc::new(AtomicI64::new(100000));
+    let time = clock.clone();
+    let store = AuthStore::with_clock(
+        Connection::open_in_memory().unwrap(),
+        Arc::new(move || time.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    (authenticated_app(store), clock)
+}
+async fn call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(format!("/api/v1/auth/{path}"))
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    let mut request = builder
+        .body(
+            body.map(|v| Body::from(v.to_string()))
+                .unwrap_or(Body::empty()),
+        )
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo(
+        "127.0.0.1:41000".parse::<SocketAddr>().unwrap(),
+    ));
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+async fn register(app: &Router, name: &str) -> Value {
+    let (status, body) = call(app,"POST","register",Some(json!({"username":name,"password":"testing-pass-123","confirmation":"testing-pass-123"})),None).await;
+    assert_eq!(status, 201, "{body}");
+    body
+}
+async fn login(app: &Router, name: &str) -> Value {
+    let (status, body) = call(
+        app,
+        "POST",
+        "login",
+        Some(json!({"username":name,"password":"testing-pass-123"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+#[tokio::test]
+async fn registration_login_identity_and_device_scoped_idempotent_logout() {
+    let (app, _) = fixture();
+    let account = register(&app, "Alice").await;
+    assert!(account.get("password_hash").is_none());
+    let first = login(&app, "alice").await;
+    let second = login(&app, " ALICE ").await;
+    assert_ne!(first["token"], second["token"]);
+    let token = first["token"].as_str().unwrap();
+    let (status, me) = call(&app, "GET", "me", None, Some(token)).await;
+    assert_eq!(status, 200);
+    assert_eq!(me["account"], account);
+    assert!(me.get("token").is_none());
+    for _ in 0..2 {
+        assert_eq!(
+            call(&app, "POST", "logout", Some(json!({})), Some(token))
+                .await
+                .0,
+            204
+        );
+    }
+    assert_eq!(call(&app, "GET", "me", None, Some(token)).await.0, 401);
+    assert_eq!(
+        call(&app, "GET", "me", None, second["token"].as_str())
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn expiry_is_checked_server_side_and_cannot_be_extended_by_client_clock() {
+    let (app, clock) = fixture();
+    register(&app, "expiry-user").await;
+    let session = login(&app, "expiry-user").await;
+    let token = session["token"].as_str().unwrap();
+    clock.store(session["expires_at"].as_i64().unwrap(), Ordering::SeqCst);
+    assert_eq!(call(&app, "GET", "me", None, Some(token)).await.0, 401);
+    assert_eq!(
+        call(&app, "POST", "logout", Some(json!({})), Some(token))
+            .await
+            .0,
+        204
+    );
+}
+
+#[tokio::test]
+async fn accounts_are_independent_and_unknown_or_wrong_passwords_match() {
+    let (app, _) = fixture();
+    let alice = register(&app, "alice-one").await;
+    let bob = register(&app, "bob-two").await;
+    let a = login(&app, "alice-one").await;
+    let b = login(&app, "bob-two").await;
+    assert_ne!(alice["id"], bob["id"]);
+    assert_eq!(
+        call(&app, "GET", "me", None, a["token"].as_str()).await.1["account"],
+        alice
+    );
+    assert_eq!(
+        call(&app, "GET", "me", None, b["token"].as_str()).await.1["account"],
+        bob
+    );
+    let wrong = call(
+        &app,
+        "POST",
+        "login",
+        Some(json!({"username":"alice-one","password":"wrong"})),
+        None,
+    )
+    .await;
+    let missing = call(
+        &app,
+        "POST",
+        "login",
+        Some(json!({"username":"no-account","password":"wrong"})),
+        None,
+    )
+    .await;
+    assert_eq!(wrong, missing);
+    assert_eq!(wrong.0, 401);
+    assert_eq!(call(&app, "GET", "me", None, None).await.0, 401);
+    assert_eq!(
+        call(&app, "GET", "me", None, Some("malformed")).await.0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn duplicate_normalized_accounts_and_concurrent_retries_never_create_two_users() {
+    let (app, _) = fixture();
+    let payload = json!({"username":"duplicate","password":"testing-pass-123","confirmation":"testing-pass-123"});
+    let (a, b) = tokio::join!(
+        call(&app, "POST", "register", Some(payload.clone()), None),
+        call(&app, "POST", "register", Some(payload), None)
+    );
+    let statuses = [a.0.as_u16(), b.0.as_u16()];
+    assert!(statuses.contains(&201) && statuses.contains(&409));
+    assert_eq!(call(&app,"POST","register",Some(json!({"username":" DUPLICATE ","password":"testing-pass-123","confirmation":"testing-pass-123"})),None).await.0,409);
+}
+
+#[tokio::test]
+async fn registration_enforces_new_character_limits() {
+    let (app, _) = fixture();
+    let cases = [
+        ("abc".to_owned(), "x".repeat(8), 201),
+        ("题".repeat(16), "密".repeat(24), 201),
+        ("ab".to_owned(), "x".repeat(8), 400),
+        ("题".repeat(17), "x".repeat(8), 400),
+        ("short-pass".to_owned(), "x".repeat(7), 400),
+        ("long-pass".to_owned(), "密".repeat(25), 400),
+    ];
+    for (username, password, expected) in cases {
+        let body = json!({
+            "username": username,
+            "password": password,
+            "confirmation": password,
+        });
+        let (status, _) = call(&app, "POST", "register", Some(body), None).await;
+        assert_eq!(status, expected, "{username}");
+    }
+}
+
+#[tokio::test]
+async fn input_validation_and_request_size_limits() {
+    let (app, _) = fixture();
+    for body in [
+        json!({"username":"ab","password":"testing-pass-123","confirmation":"testing-pass-123"}),
+        json!({"username":"normal","password":"short","confirmation":"short"}),
+        json!({"username":"normal","password":"testing-pass-123","confirmation":"different"}),
+        json!({"username":"<script>","password":"testing-pass-123","confirmation":"testing-pass-123"}),
+    ] {
+        assert_eq!(
+            call(&app, "POST", "register", Some(body), None).await.0,
+            400
+        );
+    }
+    assert_eq!(call(&app,"POST","register",Some(json!({"username":"normal","password":"testing-pass-123","confirmation":"testing-pass-123","account_id":"victim"})),None).await.0,422);
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "login",
+            Some(json!({"username":"normal","password":"x".repeat(5000)})),
+            None
+        )
+        .await
+        .0,
+        413
+    );
+}
+
+#[tokio::test]
+async fn login_and_registration_are_rate_limited() {
+    let (app, _) = fixture();
+    for _ in 0..8 {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "login",
+                Some(json!({"username":"missing","password":"bad"})),
+                None
+            )
+            .await
+            .0,
+            401
+        );
+    }
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "login",
+            Some(json!({"username":"missing","password":"bad"})),
+            None
+        )
+        .await
+        .0,
+        429
+    );
+    assert_eq!(call(&app,"POST","register",Some(json!({"username":"missing","password":"testing-pass-123","confirmation":"testing-pass-123"})),None).await.0,429);
+}
+
+#[tokio::test]
+async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("auth.sqlite");
+    let app = authenticated_app(AuthStore::open(&path).unwrap());
+    let account = register(&app, "persistent").await;
+    let session = login(&app, "persistent").await;
+    let token = session["token"].as_str().unwrap().to_owned();
+    drop(app);
+    let db = Connection::open(&path).unwrap();
+    let password: String = db
+        .query_row("SELECT password_hash FROM accounts", [], |r| r.get(0))
+        .unwrap();
+    let stored: String = db
+        .query_row("SELECT token_hash FROM login_sessions", [], |r| r.get(0))
+        .unwrap();
+    assert!(password.starts_with("$argon2id$"));
+    assert!(!password.contains("testing-pass-123"));
+    assert_ne!(stored, token);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    drop(db);
+    let reopened = authenticated_app(AuthStore::open(&path).unwrap());
+    assert_eq!(
+        call(&reopened, "GET", "me", None, Some(&token)).await.1["account"],
+        account
+    );
+}
+
+#[test]
+fn unknown_migration_or_existing_unversioned_data_is_not_reinitialized() {
+    for version in [0, 99] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("old.sqlite");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(&format!("CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES('keep'); PRAGMA user_version={version};")).unwrap();
+        drop(db);
+        assert!(AuthStore::open(&path).is_err());
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(
+            db.query_row("SELECT value FROM sentinel", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "keep"
+        );
+    }
+}
+
+#[tokio::test]
+async fn upstream_and_future_private_routes_remain_unmounted_in_the_real_app() {
+    let (app, _) = fixture();
+    for path in [
+        "/api/generate",
+        "/api/answer",
+        "/api/judge",
+        "/api/chat",
+        "/api/config/load",
+        "/api/exam/publish",
+        "/mcp",
+        "/api/v1/banks",
+        "/uploads/private.pdf",
+    ] {
+        for method in ["GET", "POST"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 404);
+        }
+    }
+}

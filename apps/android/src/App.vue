@@ -1,30 +1,105 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { QuestionType } from '@brush/shared'
-
-const page = ref('题库')
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import AccountView from './AccountView.vue'
+import { auth, message, type AuthError, type Session } from './auth'
+import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
+import { onBackButtonPress } from '@tauri-apps/api/app'
+const page = ref('题库'), previousPage = ref('题库'), pendingTarget = ref('题库')
+const loginVisible = ref(false), session = ref<Session | null>(null), verified = ref(false)
+const notice = ref(''), busy = ref(false)
 const tabs = ['题库', '练习', '错题', '我的']
-const questionTypes = Object.values(QuestionType)
-const version = import.meta.env.VITE_APP_VERSION
+const iconPaths: Record<string, string> = {
+  题库:'M12 6C9 3.8 5 3.8 2.5 5v14c3-1.3 6.4-1.1 9.5 .8 3.1-1.9 6.5-2.1 9.5-.8V5C19 3.8 15 3.8 12 6Zm0 0v13.8',
+  练习:'m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4',
+  错题:'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3H9z M8.5 14l2.5 2.5 4.5-5',
+  我的:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2z',
+  搜索:'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.7 4.3L20 20',
+}
+const signedIn = computed(() => session.value !== null && verified.value)
+let epoch = 0
+let navigationGeneration = 0
+let restoreUncertain = false
+let timer: ReturnType<typeof setInterval>
+let restoring: Promise<void> | null = null
+let backListener: PluginListener | undefined
+async function restore(showError = false) {
+  const generation = epoch
+  try {
+    const current = await auth.restore()
+    if (generation === epoch) { session.value = current; verified.value = true; restoreUncertain = false }
+  } catch (failure) {
+    if (generation !== epoch) return
+    verified.value = false
+    restoreUncertain = (failure as AuthError)?.code === 'UNAVAILABLE'
+    if ((failure as AuthError)?.code === 'UNAUTHORIZED') {
+      const expired = session.value !== null
+      session.value = null
+      if (expired || showError) notice.value = message(failure)
+    } else if (showError) { notice.value = message(failure) }
+  }
+}
+async function requireAccount(target: string) {
+  if (busy.value) return
+  const navigation = ++navigationGeneration
+  notice.value = ''
+  if (restoring) await restoring
+  if (navigation !== navigationGeneration) return
+  if (session.value || restoreUncertain) {
+    await restore(true)
+    if (navigation !== navigationGeneration) return
+    if (signedIn.value) { page.value = target; return }
+    if (session.value || restoreUncertain) return
+  }
+  pendingTarget.value = target; previousPage.value = page.value; loginVisible.value = true
+}
+function navigate(target: string) {
+  if (target === '题库') { navigationGeneration++; page.value = target; notice.value = '' }
+  else void requireAccount(target)
+}
+function authenticated(current: Session) {
+  epoch++; session.value = current; verified.value = true; busy.value = false
+  page.value = pendingTarget.value; loginVisible.value = false; notice.value = '登录成功'
+}
+function cancel() { navigationGeneration++; loginVisible.value = false; page.value = previousPage.value; notice.value = '' }
+async function logout() {
+  if (busy.value) return
+  busy.value = true; notice.value = ''
+  try { await auth.logout(); epoch++; session.value = null; verified.value = false; page.value = '题库'; notice.value = '已退出登录' }
+  catch (failure) { notice.value = message(failure) }
+  finally { busy.value = false }
+}
+function foreground() { if (!busy.value && document.visibilityState === 'visible' && session.value) void restore(true) }
+onMounted(() => {
+  restoring = restore().finally(() => { restoring = null })
+  document.addEventListener('visibilitychange', foreground); window.addEventListener('focus', foreground)
+  timer = setInterval(foreground, 30000)
+  if (isTauri()) void onBackButtonPress(({ canGoBack }) => {
+    if (busy.value) return
+    if (loginVisible.value) cancel()
+    else if (page.value !== '题库') page.value = '题库'
+    else if (canGoBack) history.back()
+    else void invoke('auth_exit').catch(() => {})
+  }).then(listener => { backListener = listener }).catch(() => {})
+})
+onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibilitychange', foreground); window.removeEventListener('focus', foreground); void backListener?.unregister() })
 </script>
-
 <template>
-  <div class="shell">
-    <header><span>个人刷题</span><small>开发预览 · {{ version }}</small></header>
-    <main>
-      <p class="eyebrow">{{ page }}</p>
-      <h1>{{ page === '题库' ? '你的题库，从这里开始' : page }}</h1>
-      <section class="empty" aria-label="当前开发状态">
-        <h2>{{ page === '题库' ? '还没有题库' : '功能准备中' }}</h2>
-        <p>当前为框架预览。注册登录和题库功能将在后续版本接通。</p>
-      </section>
-      <a class="preview-link" href="./preview/index.html">查看定版界面体验 <span aria-hidden="true">↗</span></a>
-      <p class="hint">体验入口使用示例与本机数据，仅供界面复核。</p>
-      <p class="hint">已接入 {{ questionTypes.length }} 种原题题型。</p>
-      <a class="hint" href="./notices/index.html">开源声明</a>
-    </main>
-    <nav aria-label="主导航">
-      <button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab ? 'page' : undefined" @click="page = tab">{{ tab }}</button>
-    </nav>
+  <div class="shell" :data-page="page">
+    <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
+    <template v-else>
+      <header><h1>{{ page }}</h1><button class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <main>
+        <template v-if="page === '题库'">
+          <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
+          <div class="count-strip"><b>我的题库 · 0 个</b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
+          <section class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
+        </template>
+        <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
+        <section v-else-if="page === '我的'" class="empty"><h2>{{ session?.account.username }}</h2><p>已登录</p><button class="primary" type="button" :disabled="busy" @click="logout">{{ busy ? '请稍候…' : '退出登录' }}</button></section>
+        <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
+        <output v-if="notice" class="feedback" role="status">{{ notice }}</output>
+      </main>
+      <nav aria-label="主导航"><span class="nav-glass" :style="{ transform: `translateX(${Math.max(0, tabs.indexOf(page)) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (tab === '题库' && page === '导入题目') ? 'page' : undefined" @click="navigate(tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
+    </template>
   </div>
 </template>

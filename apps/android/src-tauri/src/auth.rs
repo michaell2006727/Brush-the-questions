@@ -1,0 +1,242 @@
+use reqwest::{Client, Url};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
+use tokio::sync::Mutex;
+
+pub struct AuthState {
+    endpoint: Option<Url>,
+    client: Client,
+    // Serializes restore, login and logout so stale requests cannot reinstate a session.
+    session: Mutex<Option<Value>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AuthError {
+    code: String,
+}
+impl AuthError {
+    fn new(code: &str) -> Self {
+        Self { code: code.into() }
+    }
+}
+impl From<reqwest::Error> for AuthError {
+    fn from(_: reqwest::Error) -> Self {
+        Self::new("UNAVAILABLE")
+    }
+}
+
+impl AuthState {
+    pub fn new() -> Self {
+        let endpoint = option_env!("BRUSH_API_BASE_URL").and_then(valid_endpoint);
+        Self {
+            endpoint,
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .expect("could not initialize HTTP client"),
+            session: Mutex::new(None),
+        }
+    }
+
+    async fn request(
+        &self,
+        route: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+    ) -> Result<Value, AuthError> {
+        let url = self
+            .endpoint
+            .as_ref()
+            .ok_or_else(|| AuthError::new("UNAVAILABLE"))?
+            .join(route)
+            .map_err(|_| AuthError::new("UNAVAILABLE"))?;
+        let mut request = if body.is_some() {
+            self.client.post(url)
+        } else {
+            self.client.get(url)
+        };
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await?;
+        let status = response.status();
+        if status.as_u16() == 204 {
+            return Ok(Value::Null);
+        }
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|_| AuthError::new("UNAVAILABLE"))?;
+        if !status.is_success() {
+            // Only known codes cross IPC; never return URLs, headers or raw errors.
+            let code = match body["code"].as_str() {
+                Some(
+                    code @ ("INVALID_INPUT"
+                    | "INVALID_CREDENTIALS"
+                    | "ACCOUNT_EXISTS"
+                    | "UNAUTHORIZED"
+                    | "RATE_LIMITED"),
+                ) => code,
+                _ => "UNAVAILABLE",
+            };
+            return Err(AuthError::new(code));
+        }
+        Ok(body)
+    }
+}
+
+fn valid_endpoint(value: &str) -> Option<Url> {
+    let mut url = Url::parse(value).ok()?;
+    let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    if (url.scheme() != "https" && !(cfg!(debug_assertions) && url.scheme() == "http" && loopback))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return None;
+    }
+    url.set_path("/");
+    Some(url)
+}
+
+#[cfg(target_os = "android")]
+pub struct NativeCredentials(pub tauri::plugin::PluginHandle<tauri::Wry>);
+
+#[cfg(target_os = "android")]
+async fn secure(
+    app: &AppHandle,
+    command: &str,
+    value: Option<String>,
+) -> Result<Option<String>, AuthError> {
+    #[derive(Deserialize)]
+    struct Stored {
+        value: Option<String>,
+    }
+    let native = app.state::<NativeCredentials>();
+    let stored: Stored = native
+        .0
+        .run_mobile_plugin_async(command, json!({"value":value}))
+        .await
+        .map_err(|_| AuthError::new("SECURE_STORAGE"))?;
+    Ok(stored.value)
+}
+
+#[tauri::command]
+pub async fn auth_exit(app: AppHandle) -> Result<(), AuthError> {
+    secure(&app, "finish", None).await.map(|_| ())
+}
+#[cfg(not(target_os = "android"))]
+async fn secure(_: &AppHandle, _: &str, _: Option<String>) -> Result<Option<String>, AuthError> {
+    // No plaintext fallback on desktop/unsupported platforms.
+    Err(AuthError::new("SECURE_STORAGE"))
+}
+
+fn public_session(value: &Value) -> Value {
+    json!({"account":value["account"],"expires_at":value["expires_at"]})
+}
+
+#[tauri::command]
+pub async fn auth_register(
+    state: tauri::State<'_, AuthState>,
+    username: String,
+    password: String,
+    confirmation: String,
+) -> Result<Value, AuthError> {
+    state
+        .request(
+            "api/v1/auth/register",
+            Some(json!({"username":username,"password":password,"confirmation":confirmation})),
+            None,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn auth_login(
+    app: AppHandle,
+    state: tauri::State<'_, AuthState>,
+    username: String,
+    password: String,
+) -> Result<Value, AuthError> {
+    let mut session = state.session.lock().await;
+    if session.is_some() {
+        return Err(AuthError::new("ALREADY_SIGNED_IN"));
+    }
+    let result = state
+        .request(
+            "api/v1/auth/login",
+            Some(json!({"username":username,"password":password})),
+            None,
+        )
+        .await?;
+    let token = result["token"]
+        .as_str()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| AuthError::new("UNAVAILABLE"))?;
+    let record =
+        json!({"endpoint":state.endpoint.as_ref().unwrap().as_str(),"token":token}).to_string();
+    if secure(&app, "write", Some(record)).await.is_err() {
+        let _ = state
+            .request("api/v1/auth/logout", Some(json!({})), Some(token))
+            .await;
+        return Err(AuthError::new("SECURE_STORAGE"));
+    }
+    let public = public_session(&result);
+    *session = Some(json!({"token":token}));
+    Ok(public)
+}
+
+#[tauri::command]
+pub async fn auth_restore(
+    app: AppHandle,
+    state: tauri::State<'_, AuthState>,
+) -> Result<Value, AuthError> {
+    let mut session = state.session.lock().await;
+    if session.is_none() {
+        let Some(raw) = secure(&app, "read", None).await? else {
+            return Err(AuthError::new("UNAUTHORIZED"));
+        };
+        let record: Value =
+            serde_json::from_str(&raw).map_err(|_| AuthError::new("SECURE_STORAGE"))?;
+        if record["endpoint"].as_str() != state.endpoint.as_ref().map(|v| v.as_str()) {
+            secure(&app, "clear", None).await?;
+            return Err(AuthError::new("UNAUTHORIZED"));
+        }
+        *session = Some(record);
+    }
+    let token = session
+        .as_ref()
+        .and_then(|v| v["token"].as_str())
+        .ok_or_else(|| AuthError::new("SECURE_STORAGE"))?;
+    let result = state.request("api/v1/auth/me", None, Some(token)).await;
+    if result.as_ref().is_err_and(|e| e.code == "UNAUTHORIZED") {
+        // Hide private UI immediately even if the OS storage removal fails.
+        *session = None;
+        secure(&app, "clear", None).await?;
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn auth_logout(
+    app: AppHandle,
+    state: tauri::State<'_, AuthState>,
+) -> Result<(), AuthError> {
+    let mut session = state.session.lock().await;
+    if let Some(token) = session.as_ref().and_then(|v| v["token"].as_str()) {
+        // Failed revocation does not report a successful logout.
+        state
+            .request("api/v1/auth/logout", Some(json!({})), Some(token))
+            .await?;
+    }
+    secure(&app, "clear", None).await?;
+    *session = None;
+    Ok(())
+}

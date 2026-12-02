@@ -76,7 +76,11 @@
       "/api/exam/admin/token"
     ],
     "active": [
-      "GET /api/v1/health"
+      "GET /api/v1/health",
+      "POST /api/v1/auth/register",
+      "POST /api/v1/auth/login",
+      "GET /api/v1/auth/me",
+      "POST /api/v1/auth/logout"
     ],
     "staticFallback": false,
     "corsWildcard": false
@@ -128,7 +132,13 @@
       "ota::ota_current",
       "ota::ota_reset"
     ],
-    "active": []
+    "active": [
+      "auth_register",
+      "auth_login",
+      "auth_restore",
+      "auth_logout",
+      "auth_exit"
+    ]
   },
   "excludedModules": [
     "packages/core/src/ai",
@@ -149,5 +159,9 @@
     "packages/core/src/parser (review per later import Issue; not linked now)",
     "packages/core/src/exam/explain.rs (manual explanation only, reviewed later)"
   ],
-  "hashFormat": "SHA-256 of canonical upstream Git blob bytes (before checkout line-ending conversion)"
+  "hashFormat": "SHA-256 of canonical upstream Git blob bytes (before checkout line-ending conversion)",
+  "projectExtensions": {
+    "issue": 3,
+    "note": "Account endpoints and IPC are project-owned additions, not restored upstream entry points."
+  }
 }

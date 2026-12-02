@@ -7,11 +7,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "127.0.0.1:3000".into())
         .parse()?;
     let listener = tokio::net::TcpListener::bind(address).await?;
+    let data_dir = std::env::var("BRUSH_DATA_DIR").unwrap_or_else(|_| "data".into());
+    std::fs::create_dir_all(&data_dir)?;
+    let store =
+        brush_server::auth::AuthStore::open(std::path::Path::new(&data_dir).join("auth.sqlite"))?;
     println!("Brush server listening on {}", listener.local_addr()?);
-    axum::serve(listener, brush_server::router())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    axum::serve(
+        listener,
+        brush_server::authenticated_app(store).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }
