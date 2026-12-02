@@ -4,13 +4,17 @@ import AccountView from './AccountView.vue'
 import { auth, message, type AuthError, type Session } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
-import licenseText from '../../../LICENSE?raw'
-import attributionText from '../../../NOTICE?raw'
 const page = ref('题库'), previousPage = ref('题库'), pendingTarget = ref('题库')
 const loginVisible = ref(false), session = ref<Session | null>(null), verified = ref(false)
 const notice = ref(''), busy = ref(false)
-const showNotices = ref(false)
 const tabs = ['题库', '练习', '错题', '我的']
+const iconPaths: Record<string, string> = {
+  题库:'M12 6C9 3.8 5 3.8 2.5 5v14c3-1.3 6.4-1.1 9.5 .8 3.1-1.9 6.5-2.1 9.5-.8V5C19 3.8 15 3.8 12 6Zm0 0v13.8',
+  练习:'m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4',
+  错题:'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3H9z M8.5 14l2.5 2.5 4.5-5',
+  我的:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2z',
+  搜索:'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.7 4.3L20 20',
+}
 const signedIn = computed(() => session.value !== null && verified.value)
 let epoch = 0
 let navigationGeneration = 0
@@ -72,7 +76,6 @@ onMounted(() => {
   if (isTauri()) void onBackButtonPress(({ canGoBack }) => {
     if (busy.value) return
     if (loginVisible.value) cancel()
-    else if (showNotices.value) showNotices.value = false
     else if (page.value !== '题库') page.value = '题库'
     else if (canGoBack) history.back()
     else void invoke('auth_exit').catch(() => {})
@@ -81,29 +84,22 @@ onMounted(() => {
 onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibilitychange', foreground); window.removeEventListener('focus', foreground); void backListener?.unregister() })
 </script>
 <template>
-  <div class="shell">
+  <div class="shell" :data-page="page">
     <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
-    <section v-else-if="showNotices" class="account-screen">
-      <button class="back-link" type="button" @click="showNotices = false">‹ 返回</button>
-      <h1>开源声明</h1><pre class="license-text">{{ attributionText }}{{ licenseText }}</pre>
-    </section>
     <template v-else>
-      <header><span>个人刷题</span><button class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <header><h1>{{ page }}</h1><button class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
       <main>
-        <p class="eyebrow">{{ page }}</p>
-        <h1>{{ page === '题库' ? '你的题库，从这里开始' : page }}</h1>
-        <section v-if="page === '题库'" class="empty">
-          <h2>{{ signedIn ? '还没有题库' : '把自己的题目，随时带在身边' }}</h2>
-          <p>{{ signedIn ? '导入题目后，即可开始练习。' : '导入已有题目，整理原题与原答案。' }}</p>
-          <button class="primary" type="button" @click="requireAccount('导入题目')">导入题目</button>
-        </section>
+        <template v-if="page === '题库'">
+          <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
+          <div class="count-strip"><b>我的题库 · 0 个</b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
+          <section class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
+        </template>
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
         <section v-else-if="page === '我的'" class="empty"><h2>{{ session?.account.username }}</h2><p>已登录</p><button class="primary" type="button" :disabled="busy" @click="logout">{{ busy ? '请稍候…' : '退出登录' }}</button></section>
         <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
         <output v-if="notice" class="feedback" role="status">{{ notice }}</output>
-        <button class="hint back-link" type="button" @click="showNotices = true">开源声明</button>
       </main>
-      <nav aria-label="主导航"><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (tab === '题库' && page === '导入题目') ? 'page' : undefined" @click="navigate(tab)">{{ tab }}</button></nav>
+      <nav aria-label="主导航"><span class="nav-glass" :style="{ transform: `translateX(${Math.max(0, tabs.indexOf(page)) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (tab === '题库' && page === '导入题目') ? 'page' : undefined" @click="navigate(tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
     </template>
   </div>
 </template>

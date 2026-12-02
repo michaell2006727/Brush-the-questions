@@ -110,8 +110,7 @@ fn key(username: &str) -> String {
     username.trim().to_lowercase()
 }
 fn valid_username(username: &str) -> bool {
-    (3..=32).contains(&username.chars().count())
-        && username.len() <= 128
+    (3..=16).contains(&username.chars().count())
         && username
             .chars()
             .all(|c| c.is_alphanumeric() || "_.-".contains(c))
@@ -213,8 +212,7 @@ impl AuthStore {
     fn register(&self, input: Registration) -> Result<Account, AuthError> {
         let username = input.username.trim();
         if !valid_username(username)
-            || !(8..=128).contains(&input.password.chars().count())
-            || input.password.len() > 512
+            || !(8..=24).contains(&input.password.chars().count())
             || input.password != input.confirmation
         {
             return Err(AuthError::Invalid);

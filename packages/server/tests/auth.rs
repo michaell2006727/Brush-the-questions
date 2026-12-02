@@ -182,6 +182,28 @@ async fn duplicate_normalized_accounts_and_concurrent_retries_never_create_two_u
 }
 
 #[tokio::test]
+async fn registration_enforces_new_character_limits() {
+    let (app, _) = fixture();
+    let cases = [
+        ("abc".to_owned(), "x".repeat(8), 201),
+        ("题".repeat(16), "密".repeat(24), 201),
+        ("ab".to_owned(), "x".repeat(8), 400),
+        ("题".repeat(17), "x".repeat(8), 400),
+        ("short-pass".to_owned(), "x".repeat(7), 400),
+        ("long-pass".to_owned(), "密".repeat(25), 400),
+    ];
+    for (username, password, expected) in cases {
+        let body = json!({
+            "username": username,
+            "password": password,
+            "confirmation": password,
+        });
+        let (status, _) = call(&app, "POST", "register", Some(body), None).await;
+        assert_eq!(status, expected, "{username}");
+    }
+}
+
+#[tokio::test]
 async fn input_validation_and_request_size_limits() {
     let (app, _) = fixture();
     for body in [
