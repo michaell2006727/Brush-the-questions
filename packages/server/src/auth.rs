@@ -27,7 +27,7 @@ type LimitBuckets = HashMap<String, (Instant, u32)>;
 
 #[derive(Clone)]
 pub struct AuthStore {
-    db: Arc<Mutex<Connection>>,
+    pub(crate) db: Arc<Mutex<Connection>>,
     clock: Clock,
     limits: Arc<Mutex<LimitBuckets>>,
     workers: Arc<Semaphore>,
@@ -133,7 +133,7 @@ impl IntoResponse for AuthError {
 fn digest(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
-fn random_id(bytes: usize) -> String {
+pub(crate) fn random_id(bytes: usize) -> String {
     let mut buffer = vec![0; bytes];
     OsRng.fill_bytes(&mut buffer);
     buffer.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -181,7 +181,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 1 {
+        if version > 2 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -208,6 +208,17 @@ impl AuthStore {
         db.prepare(
             "SELECT token_hash,account_id,created_at,expires_at FROM login_sessions LIMIT 0",
         )?;
+        if version < 2 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/002_library.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=2",
+            [],
+            |row| row.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT id,owner_id,title,created_at FROM banks LIMIT 0")?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =
             password_hash(&random_id(32)).map_err(|_| "Password hasher unavailable")?;
