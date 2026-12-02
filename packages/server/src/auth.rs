@@ -3,8 +3,8 @@ use argon2::{
     Argon2, PasswordHasher, PasswordVerifier,
 };
 use axum::{
-    extract::{ConnectInfo, State},
-    http::{HeaderMap, StatusCode},
+    extract::{ConnectInfo, FromRequestParts, State},
+    http::{request::Parts, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -53,6 +53,36 @@ pub struct CurrentSession {
     expires_at: i64,
 }
 
+/// Identity established by the server from a live device session.
+/// Private handlers should take this extractor before other inputs.
+pub struct AuthenticatedAccount(CurrentSession);
+
+impl AuthenticatedAccount {
+    pub fn id(&self) -> &str {
+        &self.0.account.id
+    }
+
+    pub fn require_owner(&self, owner_id: &str) -> Result<(), AuthError> {
+        if self.id() == owner_id {
+            Ok(())
+        } else {
+            Err(AuthError::NotFound)
+        }
+    }
+}
+
+impl FromRequestParts<AuthStore> for AuthenticatedAccount {
+    type Rejection = AuthError;
+
+    async fn from_request_parts(parts: &mut Parts, store: &AuthStore) -> Result<Self, AuthError> {
+        let token = token(&parts.headers)?.to_owned();
+        let store = store.clone();
+        tokio::task::spawn_blocking(move || store.current(&token).map(Self))
+            .await
+            .map_err(|_| AuthError::Internal)?
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Credentials {
@@ -74,6 +104,7 @@ pub enum AuthError {
     Credentials,
     Duplicate,
     Unauthorized,
+    NotFound,
     Limited,
     Internal,
 }
@@ -85,6 +116,7 @@ impl IntoResponse for AuthError {
             Self::Credentials => (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"),
             Self::Duplicate => (StatusCode::CONFLICT, "ACCOUNT_EXISTS"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
+            Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Limited => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "UNAVAILABLE"),
         };
@@ -354,14 +386,8 @@ pub async fn login(
     .map_err(|_| AuthError::Internal)?
 }
 
-pub async fn current(
-    State(store): State<AuthStore>,
-    headers: HeaderMap,
-) -> Result<Json<CurrentSession>, AuthError> {
-    let token = token(&headers)?.to_owned();
-    tokio::task::spawn_blocking(move || store.current(&token).map(Json))
-        .await
-        .map_err(|_| AuthError::Internal)?
+pub async fn current(account: AuthenticatedAccount) -> Json<CurrentSession> {
+    Json(account.0)
 }
 
 pub async fn logout(
