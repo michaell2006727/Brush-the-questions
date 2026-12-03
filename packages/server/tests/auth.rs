@@ -4,7 +4,10 @@ use axum::{
     http::{Request, StatusCode},
     Router,
 };
-use brush_server::{auth::AuthStore, authenticated_app};
+use brush_server::{
+    auth::{AuthError, AuthStore, AuthenticatedAccount},
+    authenticated_app,
+};
 use http_body_util::BodyExt;
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -79,6 +82,60 @@ async fn login(app: &Router, name: &str) -> Value {
     .await;
     assert_eq!(status, 200, "{body}");
     body
+}
+
+#[tokio::test]
+async fn owner_check_uses_session_identity_and_rejects_other_accounts() {
+    let clock = Arc::new(AtomicI64::new(100000));
+    let time = clock.clone();
+    let store = AuthStore::with_clock(
+        Connection::open_in_memory().unwrap(),
+        Arc::new(move || time.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    let app = authenticated_app(store.clone());
+    let owner = register(&app, "owner-test").await;
+    let owner_id = owner["id"].as_str().unwrap().to_owned();
+    register(&app, "other-test").await;
+    let owner_login = login(&app, "owner-test").await;
+    let other_login = login(&app, "other-test").await;
+    let owner_token = owner_login["token"].as_str().unwrap();
+    let other_token = other_login["token"].as_str().unwrap();
+
+    let resource = Router::new()
+        .route(
+            "/fixture",
+            axum::routing::get(move |account: AuthenticatedAccount| async move {
+                account.require_owner(&owner_id)?;
+                Ok::<_, AuthError>(StatusCode::NO_CONTENT)
+            }),
+        )
+        .with_state(store);
+    let request = |token: Option<&str>| {
+        let mut req = Request::get("/fixture").header("x-account-id", "owner-test");
+        if let Some(token) = token {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+        req.body(Body::empty()).unwrap()
+    };
+    for (token, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(owner_token), StatusCode::NO_CONTENT),
+        (Some(other_token), StatusCode::NOT_FOUND),
+    ] {
+        let response = resource.clone().oneshot(request(token)).await.unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    call(&app, "POST", "logout", None, Some(owner_token)).await;
+    let response = resource
+        .clone()
+        .oneshot(request(Some(owner_token)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    clock.store(100000 + 7 * 86400, Ordering::SeqCst);
+    let response = resource.oneshot(request(Some(other_token))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
