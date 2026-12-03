@@ -344,7 +344,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        1
+        2
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());
@@ -383,7 +383,6 @@ async fn upstream_and_future_private_routes_remain_unmounted_in_the_real_app() {
         "/api/config/load",
         "/api/exam/publish",
         "/mcp",
-        "/api/v1/banks",
         "/uploads/private.pdf",
     ] {
         for method in ["GET", "POST"] {

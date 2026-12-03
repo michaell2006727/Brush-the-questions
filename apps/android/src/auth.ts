@@ -1,13 +1,14 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 export interface Account { id: string; username: string }
 export interface Session { account: Account; expires_at: number }
+export interface BankSummary { id: string; title: string; created_at: number }
 export interface AuthError { code: string }
 let browserToken: string | null = null
-async function request(path: string, body?: unknown): Promise<any> {
+async function request(path: string, body?: unknown, area = 'auth/'): Promise<any> {
   if (location.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) throw { code: 'UNAVAILABLE' }
   let response: Response
   try {
-    response = await fetch('/api/v1/auth/' + path, {
+    response = await fetch('/api/v1/' + area + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'Content-Type': 'application/json', ...(browserToken ? { Authorization: 'Bearer ' + browserToken } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -21,6 +22,9 @@ async function request(path: string, body?: unknown): Promise<any> {
   return result
 }
 export const auth = {
+  async banks(): Promise<BankSummary[]> {
+    return isTauri() ? invoke('library_list') : request('banks', undefined, '')
+  },
   async register(username: string, password: string, confirmation: string): Promise<Account> {
     return isTauri() ? invoke('auth_register', { username, password, confirmation }) : request('register', { username, password, confirmation })
   },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AccountView from './AccountView.vue'
-import { auth, message, type AuthError, type Session } from './auth'
+import { auth, message, type AuthError, type BankSummary, type Session } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
 const page = ref('题库'), previousPage = ref('题库'), pendingTarget = ref('题库')
@@ -16,6 +16,27 @@ const iconPaths: Record<string, string> = {
   搜索:'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.7 4.3L20 20',
 }
 const signedIn = computed(() => session.value !== null && verified.value)
+const libraryOwner = computed(() => signedIn.value ? session.value?.account.id : undefined)
+const banks = ref<BankSummary[] | null>(null)
+const bankError = ref('')
+const bankQuery = ref('')
+const visibleBanks = computed(() => banks.value?.filter(bank =>
+  bank.title.toLowerCase().includes(bankQuery.value.trim().toLowerCase())))
+
+watch([libraryOwner, page], async ([owner, currentPage], _, onCleanup) => {
+  banks.value = null
+  bankError.value = ''
+  bankQuery.value = ''
+  if (!owner || currentPage !== '题库') return
+  let active = true
+  onCleanup(() => { active = false })
+  try {
+    const rows = await auth.banks()
+    if (active && libraryOwner.value === owner) banks.value = rows
+  } catch (failure) {
+    if (active && libraryOwner.value === owner) bankError.value = message(failure)
+  }
+}, { flush: 'sync' })
 let epoch = 0
 let navigationGeneration = 0
 let restoreUncertain = false
@@ -90,9 +111,13 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
       <header><h1>{{ page }}</h1><button class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
       <main>
         <template v-if="page === '题库'">
-          <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
-          <div class="count-strip"><b>我的题库 · 0 个</b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
-          <section class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
+          <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input v-model="bankQuery" type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
+          <div class="count-strip"><b>我的题库<span v-if="signedIn && banks"> · {{ banks.length }} 个</span></b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
+          <p v-if="signedIn && bankError" class="feedback" role="status">{{ bankError }}</p>
+          <p v-else-if="signedIn && !banks" class="feedback" role="status">正在加载题库…</p>
+          <ul v-else-if="signedIn && visibleBanks?.length" aria-label="我的题库"><li v-for="bank in visibleBanks" :key="bank.id">{{ bank.title }}</li></ul>
+          <p v-else-if="signedIn && banks?.length" class="feedback" role="status">没有匹配的题库。</p>
+          <section v-else class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </template>
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
         <section v-else-if="page === '我的'" class="empty"><h2>{{ session?.account.username }}</h2><p>已登录</p><button class="primary" type="button" :disabled="busy" @click="logout">{{ busy ? '请稍候…' : '退出登录' }}</button></section>

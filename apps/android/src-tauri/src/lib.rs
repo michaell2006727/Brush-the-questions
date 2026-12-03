@@ -26,6 +26,7 @@ pub fn run() {
             auth::auth_register,
             auth::auth_login,
             auth::auth_restore,
+            auth::library_list,
             auth::auth_logout,
             auth::auth_exit
         ])
