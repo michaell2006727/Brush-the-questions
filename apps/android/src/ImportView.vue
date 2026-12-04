@@ -153,12 +153,12 @@ function validateFile(name: string, size: number, file: NonNullable<typeof selec
   <section class="import-form">
     <div class="mode-grid" role="radiogroup" aria-label="生成方式">
       <button class="mode-card" type="button" role="radio" :aria-checked="mode === 'direct'" :disabled="busy" @click="chooseMode('direct')">
-        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M18 2 5 18h9l-1 12 14-17h-9z"/></svg>
-        <strong>直接生成题库</strong><span>从文件整理原题和已有答案</span>
+        <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M18 2 5 18h9l-1 12 14-17h-9z"/></svg></span>
+        <span class="mode-copy"><strong>直接生成题库</strong><span>从文件整理原题和已有答案</span></span>
       </button>
       <button class="mode-card" type="button" role="radio" :aria-checked="mode === 'agent'" :disabled="busy" @click="chooseMode('agent')">
-        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3v5M13.5 3a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0ZM8 10h16a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4ZM4 16H2v7h2m24-7h2v7h-2"/><circle cx="11" cy="19" r="1"/><circle cx="21" cy="19" r="1"/></svg>
-        <strong>AI 生成题库</strong><span>复杂排版，力求识别更完整</span>
+        <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3v5M13.5 3a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0ZM8 10h16a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4ZM4 16H2v7h2m24-7h2v7h-2"/><circle cx="11" cy="19" r="1"/><circle cx="21" cy="19" r="1"/></svg></span>
+        <span class="mode-copy"><strong>AI 生成题库</strong><span>复杂排版，力求识别更完整</span></span>
       </button>
     </div>
     <button class="file-card" type="button" :disabled="busy" @click="chooseFile">
@@ -190,12 +190,14 @@ function validateFile(name: string, size: number, file: NonNullable<typeof selec
 <style scoped>
 .import-form { padding-top:18px; }
 .mode-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.mode-card { min-width:0; min-height:110px; padding:10px 4px; border:1.5px solid #bfc1c6; border-radius:14px; background:transparent; color:#141517; display:grid; grid-template-rows:30px 22px minmax(28px,auto); align-content:center; justify-items:center; align-items:center; row-gap:4px; text-align:center; }
+.mode-card { min-width:0; min-height:68px; padding:9px 7px; border:1px solid #bfc1c6; border-radius:11px; background:#fafbfc80; color:#141517; display:flex; align-items:center; gap:7px; text-align:left; }
 .mode-card[aria-checked="true"] { border-color:#242529; background:#e8e9ed; box-shadow:inset 0 0 0 1px #242529; }
 .mode-card svg,.file-card svg,.record-icon { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-.mode-card svg { width:28px; height:28px; }
-.mode-card strong { font-size:clamp(13px,3.6vw,16px); line-height:1.25; }
-.mode-card span { font-size:clamp(10px,2.75vw,12px); line-height:1.4; color:#555965; }
+.mode-icon { width:34px; height:34px; flex:none; border-radius:50%; background:#eceef1; display:grid; place-items:center; }
+.mode-card svg { width:22px; height:22px; }
+.mode-copy { min-width:0; display:flex; flex-direction:column; gap:3px; }
+.mode-copy strong { font-size:clamp(12px,3.2vw,14px); line-height:1.25; }
+.mode-copy > span { font-size:clamp(10px,2.6vw,11px); line-height:1.35; color:#555965; overflow-wrap:anywhere; }
 .file-card { margin-top:18px; min-height:130px; width:100%; border:1.5px dashed #555861; border-radius:15px; background:transparent; color:inherit; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; }
 .file-card svg { width:39px; height:39px; }
 .file-card strong { font-size:19px; }.file-card span { font-size:13px; color:#555965; }
