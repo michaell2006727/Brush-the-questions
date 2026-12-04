@@ -101,6 +101,8 @@ pub struct Registration {
 #[derive(Debug)]
 pub enum AuthError {
     Invalid,
+    InvalidImport,
+    EncryptedImport,
     Credentials,
     Duplicate,
     Unauthorized,
@@ -113,6 +115,8 @@ impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         let (status, code) = match self {
             Self::Invalid => (StatusCode::BAD_REQUEST, "INVALID_INPUT"),
+            Self::InvalidImport => (StatusCode::UNPROCESSABLE_ENTITY, "INVALID_IMPORT_FILE"),
+            Self::EncryptedImport => (StatusCode::UNPROCESSABLE_ENTITY, "ENCRYPTED_IMPORT_FILE"),
             Self::Credentials => (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"),
             Self::Duplicate => (StatusCode::CONFLICT, "ACCOUNT_EXISTS"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
@@ -181,7 +185,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 2 {
+        if version > 4 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -219,6 +223,27 @@ impl AuthStore {
             |row| row.get::<_, u32>(0),
         )?;
         db.prepare("SELECT id,owner_id,title,created_at FROM banks LIMIT 0")?;
+        if version < 3 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/003_imports.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=3",
+            [],
+            |row| row.get::<_, u32>(0),
+        )?;
+        if version < 4 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/004_import_visibility.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=4",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT hidden FROM import_jobs LIMIT 0")?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =
             password_hash(&random_id(32)).map_err(|_| "Password hasher unavailable")?;

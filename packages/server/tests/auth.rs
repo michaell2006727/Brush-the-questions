@@ -39,7 +39,11 @@ async fn call(
 ) -> (StatusCode, Value) {
     let mut builder = Request::builder()
         .method(method)
-        .uri(format!("/api/v1/auth/{path}"))
+        .uri(if path.starts_with('/') {
+            path.to_owned()
+        } else {
+            format!("/api/v1/auth/{path}")
+        })
         .header("content-type", "application/json");
     if let Some(token) = token {
         builder = builder.header("authorization", format!("Bearer {token}"));
@@ -136,6 +140,140 @@ async fn owner_check_uses_session_identity_and_rejects_other_accounts() {
     clock.store(100000 + 7 * 86400, Ordering::SeqCst);
     let response = resource.oneshot(request(Some(other_token))).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn import_jobs_are_idempotent_and_private() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in [
+        ("[Content_Types].xml", "<Types/>"),
+        ("word/document.xml", "<document/>"),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    let file = STANDARD.encode(zip.finish().unwrap().into_inner());
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("imports.sqlite");
+    let app = authenticated_app(AuthStore::open(&path).unwrap());
+    register(&app, "import-owner").await;
+    register(&app, "import-other").await;
+    let first = login(&app, "import-owner").await;
+    let second = login(&app, "import-other").await;
+    let a = first["token"].as_str();
+    let b = second["token"].as_str();
+    let upload = json!({
+        "request_id": "00000000000000000000000000000000",
+        "filename": "fixture.docx",
+        "mode": "direct",
+        "data": file,
+    });
+    let (status, job) = call(
+        &app,
+        "POST",
+        "/api/v1/imports/upload",
+        Some(upload.clone()),
+        a,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(job["status"], "uploaded");
+    let retry = call(
+        &app,
+        "POST",
+        "/api/v1/imports/upload",
+        Some(upload.clone()),
+        a,
+    )
+    .await;
+    assert_eq!(retry, (StatusCode::OK, job.clone()));
+    for (filename, data, code) in [
+        (
+            "broken.pdf",
+            "JVBERi0xLjcK".to_owned(),
+            "INVALID_IMPORT_FILE",
+        ),
+        ("wrong.xlsx", file.clone(), "INVALID_IMPORT_FILE"),
+        (
+            "protected.docx",
+            STANDARD.encode(
+                [
+                    vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1],
+                    "EncryptedPackage"
+                        .encode_utf16()
+                        .flat_map(u16::to_le_bytes)
+                        .collect(),
+                ]
+                .concat(),
+            ),
+            "ENCRYPTED_IMPORT_FILE",
+        ),
+    ] {
+        let result = call(
+            &app,
+            "POST",
+            "/api/v1/imports/upload",
+            Some(json!({
+                "request_id": "11111111111111111111111111111111",
+                "filename": filename,
+                "mode": "agent",
+                "data": data,
+            })),
+            a,
+        )
+        .await;
+        assert_eq!(result.0, 422);
+        assert_eq!(result.1["code"], code);
+    }
+    assert_eq!(
+        call(&app, "GET", "/api/v1/imports", None, a).await.1,
+        json!([job.clone()])
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/v1/imports", None, b).await.1,
+        json!([])
+    );
+    let cancel = format!("/api/v1/imports/{}/cancel", job["id"].as_str().unwrap());
+    assert_eq!(call(&app, "POST", &cancel, None, b).await.0, 404);
+    assert_eq!(
+        call(&app, "POST", &cancel, None, a).await.1["status"],
+        "canceled"
+    );
+    let retry_path = format!("/api/v1/imports/{}/retry", job["id"].as_str().unwrap());
+    assert_eq!(call(&app, "POST", &retry_path, None, b).await.0, 404);
+    for _ in 0..2 {
+        assert_eq!(call(&app, "POST", &retry_path, None, a).await.1, job);
+    }
+    let hide = format!("/api/v1/imports/{}/hide", job["id"].as_str().unwrap());
+    assert_eq!(call(&app, "POST", &hide, None, b).await.0, 404);
+    assert_eq!(call(&app, "POST", &hide, None, None).await.0, 401);
+    for _ in 0..2 {
+        assert_eq!(call(&app, "POST", &hide, None, a).await.0, 204);
+    }
+    assert_eq!(
+        call(&app, "GET", "/api/v1/imports", None, a).await.1,
+        json!([])
+    );
+    assert_eq!(call(&app, "POST", &retry_path, None, a).await.0, 404);
+    assert_eq!(
+        call(&app, "POST", "/api/v1/imports/upload", Some(upload), a)
+            .await
+            .0,
+        400
+    );
+    let db = Connection::open(&path).unwrap();
+    let (hidden, content): (i64, Vec<u8>) = db
+        .query_row(
+            "SELECT hidden, content FROM import_jobs WHERE id=?1",
+            [job["id"].as_str().unwrap()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(hidden, 1);
+    assert_eq!(STANDARD.encode(content), file);
 }
 
 #[tokio::test]
@@ -344,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        2
+        4
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());

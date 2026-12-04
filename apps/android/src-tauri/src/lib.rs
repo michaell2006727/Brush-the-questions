@@ -27,6 +27,12 @@ pub fn run() {
             auth::auth_login,
             auth::auth_restore,
             auth::library_list,
+            auth::import_jobs,
+            auth::import_pick,
+            auth::import_upload,
+            auth::import_cancel,
+            auth::import_retry,
+            auth::import_hide,
             auth::auth_logout,
             auth::auth_exit
         ])
