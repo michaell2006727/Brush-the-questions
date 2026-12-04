@@ -2,6 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 export interface Account { id: string; username: string }
 export interface Session { account: Account; expires_at: number }
 export interface BankSummary { id: string; title: string; created_at: number }
+export interface ImportJob { id: string; filename: string; mode: 'direct' | 'agent'; status: 'uploaded' | 'canceled' }
+export interface ImportUpload { request_id: string; filename: string; mode: ImportJob['mode']; data: string }
 export interface AuthError { code: string }
 let browserToken: string | null = null
 async function request(path: string, body?: unknown, area = 'auth/'): Promise<any> {
@@ -22,6 +24,18 @@ async function request(path: string, body?: unknown, area = 'auth/'): Promise<an
   return result
 }
 export const auth = {
+  async importJobs(): Promise<ImportJob[]> {
+    return isTauri() ? invoke('import_jobs') : request('imports', undefined, '')
+  },
+  async uploadImport(upload: ImportUpload): Promise<ImportJob> {
+    return isTauri() ? invoke('import_upload', { upload }) : request('imports/upload', upload, '')
+  },
+  async cancelImport(id: string): Promise<ImportJob> {
+    return isTauri() ? invoke('import_cancel', { id }) : request('imports/' + encodeURIComponent(id) + '/cancel', {}, '')
+  },
+  async retryImport(id: string): Promise<ImportJob> {
+    return isTauri() ? invoke('import_retry', { id }) : request('imports/' + encodeURIComponent(id) + '/retry', {}, '')
+  },
   async banks(): Promise<BankSummary[]> {
     return isTauri() ? invoke('library_list') : request('banks', undefined, '')
   },

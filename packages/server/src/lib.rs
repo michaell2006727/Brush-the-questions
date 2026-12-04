@@ -2,6 +2,7 @@
 // Changed: health plus project-owned account routes; no upstream business
 // modules, static-file fallback, permissive CORS, AI configuration or MCP startup.
 pub mod auth;
+mod imports;
 mod library;
 use axum::{
     extract::DefaultBodyLimit,
@@ -32,6 +33,13 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                 .route("/api/v1/auth/login", post(auth::login))
                 .route("/api/v1/auth/me", get(auth::current))
                 .route("/api/v1/auth/logout", post(auth::logout))
+                .route("/api/v1/imports", get(imports::list))
+                .route(
+                    "/api/v1/imports/upload",
+                    post(imports::upload).layer(DefaultBodyLimit::max(14 * 1024 * 1024)),
+                )
+                .route("/api/v1/imports/{id}/cancel", post(imports::cancel))
+                .route("/api/v1/imports/{id}/retry", post(imports::retry))
                 .route("/api/v1/banks", get(library::list).post(library::create))
                 .route("/api/v1/banks/{id}", get(library::detail))
                 .route(

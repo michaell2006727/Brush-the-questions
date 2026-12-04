@@ -77,6 +77,8 @@ impl AuthState {
             let code = match body["code"].as_str() {
                 Some(
                     code @ ("INVALID_INPUT"
+                    | "INVALID_IMPORT_FILE"
+                    | "ENCRYPTED_IMPORT_FILE"
                     | "INVALID_CREDENTIALS"
                     | "ACCOUNT_EXISTS"
                     | "UNAUTHORIZED"
@@ -226,12 +228,81 @@ pub async fn auth_restore(
 
 #[tauri::command]
 pub async fn library_list(state: tauri::State<'_, AuthState>) -> Result<Value, AuthError> {
+    private_request(&state, "api/v1/banks", None).await
+}
+
+async fn private_request(
+    state: &AuthState,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, AuthError> {
     let session = state.session.lock().await;
     let token = session
         .as_ref()
         .and_then(|record| record["token"].as_str())
         .ok_or_else(|| AuthError::new("UNAUTHORIZED"))?;
-    state.request("api/v1/banks", None, Some(token)).await
+    state.request(path, body, Some(token)).await
+}
+
+#[tauri::command]
+pub async fn import_pick(app: AppHandle) -> Result<Value, AuthError> {
+    #[cfg(target_os = "android")]
+    return app
+        .state::<NativeCredentials>()
+        .0
+        .run_mobile_plugin_async("pickImportDocument", json!({}))
+        .await
+        .map_err(|_| AuthError::new("UNAVAILABLE"));
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err(AuthError::new("UNAVAILABLE"))
+    }
+}
+
+#[tauri::command]
+pub async fn import_jobs(state: tauri::State<'_, AuthState>) -> Result<Value, AuthError> {
+    private_request(&state, "api/v1/imports", None).await
+}
+
+#[tauri::command]
+pub async fn import_upload(
+    state: tauri::State<'_, AuthState>,
+    upload: Value,
+) -> Result<Value, AuthError> {
+    private_request(&state, "api/v1/imports/upload", Some(upload)).await
+}
+
+#[tauri::command]
+pub async fn import_cancel(
+    state: tauri::State<'_, AuthState>,
+    id: String,
+) -> Result<Value, AuthError> {
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AuthError::new("INVALID_INPUT"));
+    }
+    private_request(
+        &state,
+        &format!("api/v1/imports/{id}/cancel"),
+        Some(json!({})),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn import_retry(
+    state: tauri::State<'_, AuthState>,
+    id: String,
+) -> Result<Value, AuthError> {
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AuthError::new("INVALID_INPUT"));
+    }
+    private_request(
+        &state,
+        &format!("api/v1/imports/{id}/retry"),
+        Some(json!({})),
+    )
+    .await
 }
 
 #[tauri::command]
