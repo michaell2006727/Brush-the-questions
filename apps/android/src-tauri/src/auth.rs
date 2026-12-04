@@ -306,6 +306,22 @@ pub async fn import_retry(
 }
 
 #[tauri::command]
+pub async fn import_hide(
+    state: tauri::State<'_, AuthState>,
+    id: String,
+) -> Result<Value, AuthError> {
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AuthError::new("INVALID_INPUT"));
+    }
+    private_request(
+        &state,
+        &format!("api/v1/imports/{id}/hide"),
+        Some(json!({})),
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn auth_logout(
     app: AppHandle,
     state: tauri::State<'_, AuthState>,

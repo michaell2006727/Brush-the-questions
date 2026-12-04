@@ -185,7 +185,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 3 {
+        if version > 4 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -233,6 +233,17 @@ impl AuthStore {
             [],
             |row| row.get::<_, u32>(0),
         )?;
+        if version < 4 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/004_import_visibility.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=4",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT hidden FROM import_jobs LIMIT 0")?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =
             password_hash(&random_id(32)).map_err(|_| "Password hasher unavailable")?;

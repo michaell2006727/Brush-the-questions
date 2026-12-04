@@ -36,6 +36,9 @@ export const auth = {
   async retryImport(id: string): Promise<ImportJob> {
     return isTauri() ? invoke('import_retry', { id }) : request('imports/' + encodeURIComponent(id) + '/retry', {}, '')
   },
+  async hideImport(id: string): Promise<void> {
+    return isTauri() ? invoke('import_hide', { id }) : request('imports/' + encodeURIComponent(id) + '/hide', {}, '')
+  },
   async banks(): Promise<BankSummary[]> {
     return isTauri() ? invoke('library_list') : request('banks', undefined, '')
   },

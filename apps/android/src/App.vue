@@ -109,7 +109,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
   <div class="shell" :data-page="page">
     <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
     <template v-else>
-      <header><h1>{{ page }}</h1><button class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <header><button v-if="page === '导入题目'" class="import-back" type="button" aria-label="返回题库" @click="navigate('题库')">←</button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
       <main>
         <template v-if="page === '题库'">
           <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input v-model="bankQuery" type="search" aria-label="搜索题库" placeholder="搜索题库"></label>

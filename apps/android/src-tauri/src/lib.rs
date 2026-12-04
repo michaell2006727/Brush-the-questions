@@ -32,6 +32,7 @@ pub fn run() {
             auth::import_upload,
             auth::import_cancel,
             auth::import_retry,
+            auth::import_hide,
             auth::auth_logout,
             auth::auth_exit
         ])

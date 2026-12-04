@@ -40,6 +40,7 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                 )
                 .route("/api/v1/imports/{id}/cancel", post(imports::cancel))
                 .route("/api/v1/imports/{id}/retry", post(imports::retry))
+                .route("/api/v1/imports/{id}/hide", post(imports::hide))
                 .route("/api/v1/banks", get(library::list).post(library::create))
                 .route("/api/v1/banks/{id}", get(library::detail))
                 .route(

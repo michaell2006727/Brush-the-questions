@@ -132,7 +132,7 @@ pub(crate) async fn upload(
         ).map_err(|_| AuthError::Internal)?;
         let saved = transaction.query_row(
             "SELECT id,filename,mode,status FROM import_jobs
-             WHERE owner_id=?1 AND request_id=?2 AND filename=?3 AND mode=?4 AND content=?5",
+             WHERE owner_id=?1 AND request_id=?2 AND filename=?3 AND mode=?4 AND content=?5 AND hidden=0",
             params![owner, input.request_id, input.filename, input.mode, bytes],
             job,
         ).optional().map_err(|_| AuthError::Internal)?.ok_or(AuthError::Invalid)?;
@@ -148,7 +148,7 @@ pub(crate) async fn list(
     tokio::task::spawn_blocking(move || {
         let db = store.db.lock().map_err(|_| AuthError::Internal)?;
         let mut query = db.prepare(
-            "SELECT id,filename,mode,status FROM import_jobs WHERE owner_id=?1 ORDER BY created_at DESC,id LIMIT 100",
+            "SELECT id,filename,mode,status FROM import_jobs WHERE owner_id=?1 AND hidden=0 ORDER BY created_at DESC,id LIMIT 100",
         ).map_err(|_| AuthError::Internal)?;
         let rows = query.query_map([account.id()], job).map_err(|_| AuthError::Internal)?;
         Ok(Json(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|_| AuthError::Internal)?))
@@ -171,6 +171,29 @@ pub(crate) async fn retry(
     transition(store, account, id, "uploaded").await
 }
 
+pub(crate) async fn hide(
+    State(store): State<AuthStore>,
+    account: AuthenticatedAccount,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, AuthError> {
+    tokio::task::spawn_blocking(move || {
+        let db = store.db.lock().map_err(|_| AuthError::Internal)?;
+        let count = db
+            .execute(
+                "UPDATE import_jobs SET hidden=1 WHERE id=?1 AND owner_id=?2",
+                params![id, account.id()],
+            )
+            .map_err(|_| AuthError::Internal)?;
+        if count == 0 {
+            Err(AuthError::NotFound)
+        } else {
+            Ok(axum::http::StatusCode::NO_CONTENT)
+        }
+    })
+    .await
+    .map_err(|_| AuthError::Internal)?
+}
+
 async fn transition(
     store: AuthStore,
     account: AuthenticatedAccount,
@@ -180,7 +203,7 @@ async fn transition(
     tokio::task::spawn_blocking(move || {
         let db = store.db.lock().map_err(|_| AuthError::Internal)?;
         db.query_row(
-            "UPDATE import_jobs SET status=?3 WHERE id=?1 AND owner_id=?2
+            "UPDATE import_jobs SET status=?3 WHERE id=?1 AND owner_id=?2 AND hidden=0
              RETURNING id,filename,mode,status",
             params![id, account.id(), status],
             job,

@@ -59,3 +59,5 @@ nav button { position:relative; min-height:48px; border:0; background:none; bord
 nav button span { display:flex; flex-direction:column; align-items:center; gap:2px; }
 nav button .icon { width:21px; height:21px; }
 nav button[aria-current] { color:#141517; background:transparent; }
+.shell[data-page="导入题目"] header { justify-content:flex-start; gap:12px; }
+.import-back { border:0; background:transparent; font-size:28px; line-height:1; padding:0; min-width:36px; min-height:44px; }

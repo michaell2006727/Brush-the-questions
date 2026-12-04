@@ -156,7 +156,9 @@ async fn import_jobs_are_idempotent_and_private() {
         zip.write_all(body.as_bytes()).unwrap();
     }
     let file = STANDARD.encode(zip.finish().unwrap().into_inner());
-    let (app, _) = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("imports.sqlite");
+    let app = authenticated_app(AuthStore::open(&path).unwrap());
     register(&app, "import-owner").await;
     register(&app, "import-other").await;
     let first = login(&app, "import-owner").await;
@@ -179,7 +181,14 @@ async fn import_jobs_are_idempotent_and_private() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(job["status"], "uploaded");
-    let retry = call(&app, "POST", "/api/v1/imports/upload", Some(upload), a).await;
+    let retry = call(
+        &app,
+        "POST",
+        "/api/v1/imports/upload",
+        Some(upload.clone()),
+        a,
+    )
+    .await;
     assert_eq!(retry, (StatusCode::OK, job.clone()));
     for (filename, data, code) in [
         (
@@ -238,6 +247,33 @@ async fn import_jobs_are_idempotent_and_private() {
     for _ in 0..2 {
         assert_eq!(call(&app, "POST", &retry_path, None, a).await.1, job);
     }
+    let hide = format!("/api/v1/imports/{}/hide", job["id"].as_str().unwrap());
+    assert_eq!(call(&app, "POST", &hide, None, b).await.0, 404);
+    assert_eq!(call(&app, "POST", &hide, None, None).await.0, 401);
+    for _ in 0..2 {
+        assert_eq!(call(&app, "POST", &hide, None, a).await.0, 204);
+    }
+    assert_eq!(
+        call(&app, "GET", "/api/v1/imports", None, a).await.1,
+        json!([])
+    );
+    assert_eq!(call(&app, "POST", &retry_path, None, a).await.0, 404);
+    assert_eq!(
+        call(&app, "POST", "/api/v1/imports/upload", Some(upload), a)
+            .await
+            .0,
+        400
+    );
+    let db = Connection::open(&path).unwrap();
+    let (hidden, content): (i64, Vec<u8>) = db
+        .query_row(
+            "SELECT hidden, content FROM import_jobs WHERE id=?1",
+            [job["id"].as_str().unwrap()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(hidden, 1);
+    assert_eq!(STANDARD.encode(content), file);
 }
 
 #[tokio::test]
@@ -446,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());
