@@ -158,7 +158,7 @@ function validateFile(name: string, size: number, file: NonNullable<typeof selec
       </button>
       <button class="mode-card" type="button" role="radio" :aria-checked="mode === 'agent'" :disabled="busy" @click="chooseMode('agent')">
         <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3v5M13.5 3a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0ZM8 10h16a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4ZM4 16H2v7h2m24-7h2v7h-2"/><circle cx="11" cy="19" r="1"/><circle cx="21" cy="19" r="1"/></svg>
-        <strong>Agent 辅助生成题库</strong><span>适合复杂排版，使用前确认范围和费用</span>
+        <strong>AI 生成题库</strong><span>复杂排版，力求识别更完整</span>
       </button>
     </div>
     <button class="file-card" type="button" :disabled="busy" @click="chooseFile">
@@ -177,7 +177,7 @@ function validateFile(name: string, size: number, file: NonNullable<typeof selec
     <ul v-if="jobs.length" aria-label="导入任务">
       <li v-for="job in jobs" :key="job.id">
         <svg class="record-icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 2h12l7 7v18a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3Zm12 0v8h7"/></svg>
-        <div class="record-info"><strong>{{ job.filename }}</strong><span>{{ job.status === 'uploaded' ? '已上传，待解析' : '已取消' }} · {{ job.mode === 'direct' ? '直接生成' : 'Agent 辅助' }}</span></div>
+        <div class="record-info"><strong>{{ job.filename }}</strong><span>{{ job.status === 'uploaded' ? '已上传，待解析' : '已取消' }} · {{ job.mode === 'direct' ? '直接生成' : 'AI 生成' }}</span></div>
         <div class="record-actions"><button type="button" :disabled="busy" @click="changeJob(job)">{{ job.status === 'uploaded' ? '取消任务' : '重试任务' }}</button><button type="button" :disabled="busy" @click="deleting = job">删除</button></div>
       </li>
     </ul>
@@ -190,10 +190,10 @@ function validateFile(name: string, size: number, file: NonNullable<typeof selec
 <style scoped>
 .import-form { padding-top:18px; }
 .mode-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.mode-card { min-width:0; min-height:132px; padding:12px 5px; border:1.5px solid #bfc1c6; border-radius:15px; background:transparent; color:#141517; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; text-align:center; }
+.mode-card { min-width:0; min-height:110px; padding:10px 4px; border:1.5px solid #bfc1c6; border-radius:14px; background:transparent; color:#141517; display:grid; grid-template-rows:30px 22px minmax(28px,auto); align-content:center; justify-items:center; align-items:center; row-gap:4px; text-align:center; }
 .mode-card[aria-checked="true"] { border-color:#242529; background:#e8e9ed; box-shadow:inset 0 0 0 1px #242529; }
 .mode-card svg,.file-card svg,.record-icon { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-.mode-card svg { width:34px; height:34px; }
+.mode-card svg { width:28px; height:28px; }
 .mode-card strong { font-size:clamp(13px,3.6vw,16px); line-height:1.25; }
 .mode-card span { font-size:clamp(10px,2.75vw,12px); line-height:1.4; color:#555965; }
 .file-card { margin-top:18px; min-height:130px; width:100%; border:1.5px dashed #555861; border-radius:15px; background:transparent; color:inherit; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; }
