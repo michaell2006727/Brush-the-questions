@@ -180,7 +180,7 @@ async fn import_jobs_are_idempotent_and_private() {
     )
     .await;
     assert_eq!(status, 200);
-    assert_eq!(job["status"], "uploaded");
+    assert_eq!(job["status"], "queued");
     let retry = call(
         &app,
         "POST",
@@ -482,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        4
+        5
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());

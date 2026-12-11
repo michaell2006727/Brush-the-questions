@@ -1,0 +1,119 @@
+"""Synthetic fixtures only. Private originals are verified outside the repository."""
+import io
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from parser import parse, ParseFailure, text_questions, table_questions
+
+
+def block(text, page=1):
+    return {'text':text,'location':{'kind':'pdf','page':page},'images':[],'issues':[]}
+
+
+class ParserTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_inline_answers_are_not_options(self):
+        qs,_=text_questions([block('1. 请选择（ B ）'),block('A. 甲   B. 乙')])
+        self.assertEqual(qs[0]['answer'],'B')
+        self.assertEqual([o['label'] for o in qs[0]['options']],['A','B'])
+
+    def test_missing_answer_and_unknown_type_are_never_filled(self):
+        qs,_=text_questions([block('1. 请说明原因')])
+        self.assertEqual(qs[0]['answer'],'')
+        self.assertFalse(qs[0]['can_grade'])
+        self.assertIn('缺答案，待补充',qs[0]['issues'])
+
+    def test_central_answers_do_not_cross_repeated_question_numbers(self):
+        qs,loose=text_questions([block('一、单选题'),block('1. 甲'),block('A. 是 B. 否'),block('二、多选题'),block('1. 乙'),block('A. 是 B. 否'),block('参考答案'),block('1. A')])
+        self.assertTrue(all(not q['answer'] for q in qs))
+        self.assertTrue(any(b['text']=='1. A' for b in loose))
+
+    def test_central_answers_unique_and_cross_page_sources(self):
+        qs,_=text_questions([block('1. 首题'),block('A. 一 B. 二',2),block('参考答案',3),block('1. B',3)])
+        self.assertEqual(qs[0]['answer'],'B')
+        self.assertEqual(qs[0]['sources'][-1]['page'],3)
+
+    def test_duplicate_and_option_gap_visible(self):
+        qs,_=text_questions([block('1. 同题'),block('A. 一 C. 三'),block('2. 同题')])
+        self.assertIn('疑似重复',qs[0]['issues'])
+        self.assertIn('选项缺失或顺序异常',qs[0]['issues'])
+
+    def test_gb18030_csv_quotes_and_newline(self):
+        p=self.root/'quoted.csv'
+        p.write_bytes('题干;答案;解析\r\n"第一行\n第二行";已有答案;原解析\r\n'.encode('gb18030'))
+        r=parse(p)
+        self.assertEqual(r['questions'][0]['stem'],'第一行\n第二行')
+        self.assertEqual(r['questions'][0]['sources'][0]['row'],2)
+
+    def test_csv_mapping_keeps_rows_and_zero_based_columns(self):
+        p=self.root/'map.csv';p.write_text('foo,bar\n原题,已有答案\n',encoding='utf-8')
+        r=parse(p);self.assertTrue(r['mapping_preview'])
+        r=parse(p,{'stem':0,'answer':1})
+        self.assertEqual(r['questions'][0]['answer'],'已有答案')
+
+    def test_xls_and_xlsx_preserve_sheet_and_formula_is_text(self):
+        import xlwt,openpyxl
+        headers=['题干','A','B','答案','章节']
+        row=['=HYPERLINK("http://invalid")','一','二','A','第一章']
+        x=self.root/'sample.xls';wb=xlwt.Workbook();s=wb.add_sheet('SheetA')
+        for r,values in enumerate([headers,row]):
+            for c,value in enumerate(values):s.write(r,c,value)
+        wb.save(str(x))
+        y=self.root/'sample.xlsx';wb2=openpyxl.Workbook();ws=wb2.active;ws.title='SheetA';ws.append(headers);ws.append(row);wb2.save(y)
+        for path in [x,y]:
+            q=parse(path)['questions'][0]
+            self.assertEqual(q['sources'][0]['sheet'],'SheetA')
+            self.assertTrue(q['stem'].startswith('='))
+            self.assertFalse(q['can_grade'])
+
+    def test_docx_paragraph_order_and_existing_answer(self):
+        from docx import Document
+        p=self.root/'sample.docx';d=Document()
+        for t in ['1. 原问题','A. 第一项 B. 第二项','答案：B','解析：已有解析']:d.add_paragraph(t)
+        d.save(p)
+        q=parse(p)['questions'][0]
+        self.assertEqual(q['answer'],'B');self.assertEqual(q['analysis'],'已有解析')
+
+    def test_text_pdf_keeps_page_and_page_image(self):
+        from reportlab.pdfgen import canvas
+        p=self.root/'sample.pdf';c=canvas.Canvas(str(p));c.drawString(50,750,'1. Which original option is present?');c.drawString(50,725,'A. One B. Two');c.save()
+        r=parse(p)
+        self.assertEqual(len(r['questions']),1)
+        self.assertEqual(r['questions'][0]['sources'][0]['page'],1)
+        self.assertEqual(len(r['images']),1)
+
+    def test_scanned_pdf_ocr_and_original_image_are_retained(self):
+        from PIL import Image,ImageDraw,ImageFont
+        from reportlab.pdfgen import canvas
+        from reportlab.lib.utils import ImageReader
+        image=Image.new('RGB',(1400,600),'white');draw=ImageDraw.Draw(image)
+        font_path=Path('C:/Windows/Fonts/arial.ttf')
+        if not font_path.exists():font_path=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+        font=ImageFont.truetype(str(font_path),48)
+        for y,t in enumerate(['1. What is shown in this document?', 'A. One    B. Two']):draw.text((40,60+y*100),t,font=font,fill='black')
+        p=self.root/'scan.pdf';c=canvas.Canvas(str(p));c.drawImage(ImageReader(image),0,500,width=560,height=240);c.save()
+        r=parse(p)
+        self.assertGreaterEqual(len(r['questions']),1)
+        self.assertIn('OCR 识别待核对',r['questions'][0]['issues'])
+        self.assertFalse(r['questions'][0]['can_grade'])
+        self.assertTrue(r['images'])
+
+    def test_encrypted_pdf_rejected(self):
+        from pypdf import PdfWriter
+        p=self.root/'locked.pdf';w=PdfWriter();w.add_blank_page(width=400,height=500);w.encrypt('private');w.write(p)
+        with self.assertRaises(ParseFailure):parse(p)
+
+    def test_xml_entity_and_archive_limits(self):
+        p=self.root/'bad.docx'
+        with zipfile.ZipFile(p,'w') as z:z.writestr('word/document.xml','<!DOCTYPE x [<!ENTITY x "hidden">]><x>&x;</x>')
+        with self.assertRaises(Exception):parse(p)
+
+
+if __name__=='__main__':unittest.main()

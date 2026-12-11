@@ -4,6 +4,8 @@ target/
 dist/
 build/
 coverage/
+__pycache__/
+*.pyc
 .cache/
 
 # Local configuration and credentials

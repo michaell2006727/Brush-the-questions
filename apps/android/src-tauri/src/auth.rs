@@ -79,6 +79,7 @@ impl AuthState {
                     code @ ("INVALID_INPUT"
                     | "INVALID_IMPORT_FILE"
                     | "ENCRYPTED_IMPORT_FILE"
+                    | "AI_NOT_AVAILABLE"
                     | "INVALID_CREDENTIALS"
                     | "ACCOUNT_EXISTS"
                     | "UNAUTHORIZED"
@@ -229,6 +230,41 @@ pub async fn auth_restore(
 #[tauri::command]
 pub async fn library_list(state: tauri::State<'_, AuthState>) -> Result<Value, AuthError> {
     private_request(&state, "api/v1/banks", None).await
+}
+
+#[tauri::command]
+pub async fn document_request(
+    state: tauri::State<'_, AuthState>,
+    kind: String,
+    id: String,
+    asset: Option<String>,
+    offset: Option<u32>,
+    fields: Option<Value>,
+) -> Result<Value, AuthError> {
+    let valid = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if !valid(&id) {
+        return Err(AuthError::new("INVALID_INPUT"));
+    }
+    let (route, body) = match kind.as_str() {
+        "questions" => (
+            format!("api/v1/banks/{id}/questions?offset={}", offset.unwrap_or(0)),
+            None,
+        ),
+        "bank_evidence" => (format!("api/v1/banks/{id}/evidence"), None),
+        "evidence" => (format!("api/v1/imports/{id}/evidence"), None),
+        "mapping" => (
+            format!("api/v1/imports/{id}/mapping"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
+        "asset" => {
+            let asset = asset
+                .filter(|s| valid(s))
+                .ok_or_else(|| AuthError::new("INVALID_INPUT"))?;
+            (format!("api/v1/banks/{id}/assets/{asset}"), None)
+        }
+        _ => return Err(AuthError::new("INVALID_INPUT")),
+    };
+    private_request(&state, &route, body).await
 }
 
 async fn private_request(

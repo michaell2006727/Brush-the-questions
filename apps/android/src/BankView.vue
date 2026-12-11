@@ -1,0 +1,47 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { auth, message, type OriginalQuestion } from './auth'
+const props=defineProps<{bankId:string}>()
+const items=ref<OriginalQuestion[]>([]), total=ref(0), error=ref(''), busy=ref(false)
+const pictures=ref<Record<string,string>>({})
+const source=ref<OriginalQuestion|null>(null)
+const evidence=ref<{text:string;location:Record<string,unknown>}[]>([]), evidenceOffset=ref(0), showingEvidence=ref(false)
+const evidenceImages=ref<string[]>([])
+const visibleEvidence=computed(()=>evidence.value.slice(evidenceOffset.value,evidenceOffset.value+30))
+function locationText(loc:Record<string,unknown>) { return loc.kind==='pdf' ? `第 ${loc.page} 页${loc.line ? ' · 第 '+loc.line+' 行' : ''}` : loc.kind==='table' ? `${loc.sheet} · 第 ${loc.row} 行` : `Word 第 ${loc.paragraph} 段` }
+async function openEvidence() {try {const result=await auth.bankEvidence(props.bankId);evidence.value=result.blocks ?? [];evidenceImages.value=result.images ?? [];evidenceOffset.value=0;showingEvidence.value=true} catch(e){error.value=message(e)}}
+const types:Record<string,string>={single_choice:'单选题',multi_choice:'多选题',true_false:'判断题',fill_blank:'填空题',short_answer:'简答题'}
+async function load() {
+  if(busy.value) return
+  busy.value=true;error.value=''
+  try {const result=await auth.questions(props.bankId,items.value.length);items.value.push(...result.items);total.value=result.total}
+  catch(e){error.value=message(e)}finally{busy.value=false}
+}
+async function picture(id:string) {
+  try {const image=await auth.asset(props.bankId,id);if(image.media_type==='image/png')pictures.value[id]='data:image/png;base64,'+image.data}
+  catch(e){error.value=message(e)}
+}
+onMounted(load)
+</script>
+<template>
+  <section class="bank-view">
+    <p class="summary">共 {{total}} 题 · 原题与已有答案</p><button class="light-button" @click="openEvidence">核对提取原文</button>
+    <p v-if="error" role="alert">{{error}}</p>
+    <article v-for="(q,index) in items" :key="q.id">
+      <div class="meta">{{index+1}} · {{types[q.type] || q.type}} <span v-if="q.chapter">· {{q.chapter}}</span></div>
+      <h2>{{q.stem}}</h2>
+      <p v-for="o in q.options" :key="o.label">{{o.label}}. {{o.text}}</p>
+      <div v-if="q.issues.length" class="issues"><strong>需核对</strong><p v-for="issue in q.issues" :key="issue">{{issue}}</p></div>
+      <details><summary>已有答案与原解析</summary><p>答案：{{q.answer || '待补充'}}</p><p v-if="q.analysis">原解析：{{q.analysis}}</p></details>
+      <button class="light-button" @click="source=q">查看来源</button>
+      <div v-for="id in q.images" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看原图 / 页面</button><img v-else :src="pictures[id]" alt="原文图片或页面" loading="lazy"></div>
+    </article>
+    <button v-if="items.length<total || error" class="light-button" :disabled="busy" @click="load">{{busy?'加载中…':'继续加载'}}</button>
+    <p v-else-if="busy">加载中…</p>
+    <div v-if="source" class="source"><button class="light-button" @click="source=null">关闭来源</button><h2>原文位置</h2><p v-for="(loc,i) in source.sources" :key="i">{{locationText(loc)}}</p></div>
+    <div v-if="showingEvidence" class="source"><button class="light-button" @click="showingEvidence=false">关闭原文</button><p>包含未归属内容 · 共 {{evidence.length}} 段</p><div v-for="id in evidenceImages" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看文档原图 / 页面</button><img v-else :src="pictures[id]" alt="文档原图或页面"></div><article v-for="(b,i) in visibleEvidence" :key="i"><small>{{locationText(b.location)}}</small><p>{{b.text}}</p></article><button class="light-button" :disabled="evidenceOffset===0" @click="evidenceOffset=Math.max(0,evidenceOffset-30)">上一页</button><button class="light-button" :disabled="evidenceOffset+30>=evidence.length" @click="evidenceOffset+=30">下一页</button></div>
+  </section>
+</template>
+<style scoped>
+.summary,.meta{color:#626773;font-size:13px}.bank-view article{background:#fafbfc;padding:16px;border-radius:16px;margin:12px 0;display:grid;gap:9px}.bank-view h2{font-size:17px;line-height:1.6;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.bank-view p{margin:0;white-space:pre-wrap;line-height:1.6;overflow-wrap:anywhere}.bank-view details{padding:10px 0}.issues{padding:10px;background:#f3eee4;border-radius:8px;font-size:13px}.bank-view img{max-width:100%;height:auto}.bank-view button{min-height:44px}.source{position:fixed;inset:8% 5%;background:white;z-index:6;padding:20px;border:1px solid #ddd;border-radius:16px;overflow:auto;box-shadow:0 0 0 100vmax #0006}.source pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
