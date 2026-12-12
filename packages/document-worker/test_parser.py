@@ -46,6 +46,15 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([q['answer'] for q in qs],['A','B'])
         self.assertEqual([[o['label'] for o in q['options']] for q in qs],[['A','B'],['A','B']])
 
+    def test_unnumbered_wrapped_option_is_retained_and_marked(self):
+        qs,loose=unnumbered_questions([block('[多选题]'),block('原题（ABC）'),block('A. 第一行'),block('跨页续行',2),block('B. 第二项',2),block('C. 第三项',2)])
+        self.assertEqual(len(qs),1)
+        self.assertEqual([o['label'] for o in qs[0]['options']],['A','B','C'])
+        self.assertEqual(qs[0]['options'][0]['text'],'第一行\n跨页续行')
+        self.assertIn('跨行选项归属待核对',qs[0]['issues'])
+        self.assertEqual(loose[0]['text'],'跨页续行')
+        self.assertFalse(qs[0]['can_grade'])
+
     def test_missing_answer_and_unknown_type_are_never_filled(self):
         qs,_=text_questions([block('1. 请说明原因')])
         self.assertEqual(qs[0]['answer'],'')

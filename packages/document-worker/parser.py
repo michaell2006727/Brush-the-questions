@@ -424,6 +424,19 @@ def unnumbered_questions(blocks):
         # its first option label actually starts the line.
         options = list(OPT.finditer(text)) if re.match(r'^[A-Z]\s*[.．、:：)）]', text) else []
         first_label = (options[0][1] or options[0][2]) if options else None
+        if (pending and current is not None and current['options'] and first_label
+                and first_label != 'A'
+                and ord(first_label) == ord(current['options'][-1]['label']) + 1):
+            # A line between consecutive option labels is most likely a wrapped
+            # option. Preserve its source and flag this inferred relationship.
+            # Retain it as unassigned evidence as well: a missing A option or
+            # unusual page layout can make this inference ambiguous.
+            for fragment in pending:
+                current['options'][-1]['text'] += '\n' + material(fragment)
+                attach(current, fragment)
+            current['issues'].append('跨行选项归属待核对')
+            loose.extend(pending)
+            pending = []
         if first_label == 'A' and pending:
             current = start(pending, 'single_choice' if section == '单选题' else 'multi_choice')
             questions.append(current)
