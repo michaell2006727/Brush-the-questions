@@ -81,6 +81,23 @@ class ParserTests(unittest.TestCase):
         q=parse(p)['questions'][0]
         self.assertEqual(q['answer'],'B');self.assertEqual(q['analysis'],'已有解析')
 
+    def test_docx_line_breaks_and_tabs_preserve_questions_and_options(self):
+        from docx import Document
+        p=self.root/'breaks.docx';d=Document()
+        d.add_paragraph('一、单选题')
+        d.add_paragraph('1. 第一题（A）\nA. 甲\tB. 乙\n2. 第二题（B）\nA. 丙\tB. 丁')
+        d.save(p)
+        qs=parse(p)['questions']
+        self.assertEqual([q['number'] for q in qs],['1','2'])
+        self.assertEqual([[o['label'] for o in q['options']] for q in qs],[['A','B'],['A','B']])
+        self.assertEqual([q['answer'] for q in qs],['A','B'])
+
+    def test_plain_section_headings_do_not_guess_true_false_answers(self):
+        qs,_=text_questions([block('单项选择题'),block('1、原题'),block('A、甲 B、乙'),block('判断题'),block('1、陈述（ ）')])
+        self.assertEqual([q['type'] for q in qs],['single_choice','true_false'])
+        self.assertEqual(qs[1]['answer'],'')
+        self.assertFalse(qs[1]['can_grade'])
+
     def test_text_pdf_keeps_page_and_page_image(self):
         from reportlab.pdfgen import canvas
         p=self.root/'sample.pdf';c=canvas.Canvas(str(p));c.drawString(50,750,'1. Which original option is present?');c.drawString(50,725,'A. One B. Two');c.save()

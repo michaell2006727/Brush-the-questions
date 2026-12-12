@@ -126,7 +126,17 @@ def document_blocks(path, out):
                         location.update(table=tables.index(table)+1,
                                         row=list(table).index(row)+1,
                                         cell=list(row).index(ancestor)+1)
-            text = ''.join(n.text or '' for n in p.findall('.//w:t', NS))
+            # Word often stores several questions in one paragraph, separated
+            # by line breaks or tabs. Preserve their reading order and spacing.
+            pieces = []
+            for node in p.iter():
+                if node.tag == '{' + NS['w'] + '}t':
+                    pieces.append(node.text or '')
+                elif node.tag in ('{' + NS['w'] + '}br', '{' + NS['w'] + '}cr'):
+                    pieces.append('\n')
+                elif node.tag == '{' + NS['w'] + '}tab':
+                    pieces.append('\t')
+            text = ''.join(pieces)
             num = p.find('w:pPr/w:numPr/w:numId', NS)
             if num is not None and numbering is not None:
                 key = num.attrib.get('{' + NS['w'] + '}val')
@@ -147,8 +157,9 @@ def document_blocks(path, out):
                     elif kind in ('upperLetter', 'lowerLetter') and counts[count_key] <= 26:
                         text = chr((65 if kind == 'upperLetter' else 97) + counts[count_key] - 1) + '. ' + text
             ids = []
-            if text.strip():
-                blocks.append({'text': text, 'location': location, 'images': ids, 'issues': []})
+            for line in text.splitlines():
+                if line.strip():
+                    blocks.append({'text': line, 'location': location, 'images': ids, 'issues': []})
             refs = p.findall('.//a:blip', NS) + p.findall('.//{urn:schemas-microsoft-com:vml}imagedata')
             for blip in refs:
                 rid = blip.attrib.get('{' + NS['r'] + '}embed') or blip.attrib.get('{' + NS['r'] + '}id')
@@ -378,7 +389,7 @@ def text_questions(blocks):
             shared = blank_question(range_header[1]+'-'+range_header[2], '', block['location'], block.get('images'), ['组合题子题关系需核对'])
             current = None
             continue
-        if re.match(r'^[一二三四五六七八九十]+[、.．]', text):
+        if re.match(r'^[一二三四五六七八九十]+[、.．]', text) or re.fullmatch(r'(?:单项选择题|多项选择题|单选题|多选题|判断题|填空题|简答题)\s*[:：]?', text):
             section = text
             current = None
             shared = None
@@ -417,7 +428,7 @@ def text_questions(blocks):
             elif len(inline) > 1:
                 current['issues'].append('多处题内答案待核对')
             current['chapter'] = section
-            for kind, word in [('single_choice', '单选'), ('multi_choice', '多选'), ('true_false', '判断'), ('fill_blank', '填空')]:
+            for kind, word in [('single_choice', '单选'), ('single_choice', '单项选择'), ('multi_choice', '多选'), ('multi_choice', '多项选择'), ('true_false', '判断'), ('fill_blank', '填空')]:
                 if word in section:
                     current['type'] = kind
             questions.append(current)
