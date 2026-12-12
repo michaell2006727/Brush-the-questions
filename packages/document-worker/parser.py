@@ -370,7 +370,7 @@ def table_questions(tables, mapping=None):
 def unnumbered_questions(blocks):
     """Recover only explicit labelled sections; all inferred boundaries require review."""
     questions, loose, pending = [], [], []
-    section, current = None, None
+    section, current, last_option_location = None, None, None
 
     def material(block):
         return block['text'].strip()
@@ -403,6 +403,7 @@ def unnumbered_questions(blocks):
             pending = []
             section = heading.group(1)
             current = None
+            last_option_location = None
             continue
         if section not in ('单选题', '多选题', '判断题'):
             loose.append(block)
@@ -438,6 +439,31 @@ def unnumbered_questions(blocks):
             loose.extend(pending)
             pending = []
         if first_label == 'A' and pending:
+            # PDF layout extraction retains blank lines. A contiguous run after
+            # the last option, separated by a blank line from the next stem,
+            # is evidence of an option wrapping before the next question.
+            # Without both signals, keep the original conservative split.
+            previous = last_option_location or {}
+            prefix = 0
+            for fragment in pending:
+                loc = fragment.get('location', {})
+                if (previous.get('kind') != 'pdf' or loc.get('kind') != 'pdf'
+                        or previous.get('page') != loc.get('page')
+                        or not isinstance(previous.get('line'), int)
+                        or loc.get('line') != previous['line'] + 1):
+                    break
+                prefix += 1
+                previous = loc
+            if (current is not None and current['options'] and 0 < prefix < len(pending)
+                    and pending[prefix]['location'].get('page') == previous.get('page')
+                    and isinstance(pending[prefix]['location'].get('line'), int)
+                    and pending[prefix]['location']['line'] > previous['line'] + 1):
+                for fragment in pending[:prefix]:
+                    current['options'][-1]['text'] += '\n' + material(fragment)
+                    attach(current, fragment)
+                current['issues'].append('跨行选项归属待核对')
+                loose.extend(pending[:prefix])
+                pending = pending[prefix:]
             current = start(pending, 'single_choice' if section == '单选题' else 'multi_choice')
             questions.append(current)
             pending = []
@@ -446,6 +472,7 @@ def unnumbered_questions(blocks):
             for n, option in enumerate(options):
                 stop = options[n + 1].start() if n + 1 < len(options) else len(text)
                 current['options'].append({'label': option[1] or option[2], 'text': text[option.end():stop].strip()})
+            last_option_location = block['location']
         else:
             # A continuation after options is ambiguous with the next stem. Keep
             # it as evidence and flag the preceding item, never silently append.

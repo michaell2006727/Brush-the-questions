@@ -55,6 +55,30 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(loose[0]['text'],'跨页续行')
         self.assertFalse(qs[0]['can_grade'])
 
+    def test_pdf_last_option_wrap_is_separated_from_next_stem(self):
+        def line(text, n):
+            b = block(text)
+            b['location']['line'] = n
+            return b
+        qs, loose = unnumbered_questions([line('[单选题]', 1), line('第一题（B）', 3),
+            line('A. 甲', 4), line('B. 乙的第一行', 5), line('乙的续行', 6),
+            line('第二题（A）', 9), line('A. 丙', 10), line('B. 丁', 11)])
+        self.assertEqual(qs[0]['options'][1]['text'], '乙的第一行\n乙的续行')
+        self.assertEqual(qs[1]['stem'], '第二题（A）')
+        self.assertEqual(loose[0]['text'], '乙的续行')
+        self.assertFalse(qs[0]['can_grade'])
+
+    def test_pdf_without_line_gap_does_not_assume_last_option_wrap(self):
+        def line(text, n):
+            b = block(text)
+            b['location']['line'] = n
+            return b
+        qs, _ = unnumbered_questions([line('[单选题]', 1), line('第一题', 2),
+            line('A. 甲', 3), line('B. 乙', 4), line('第二题第一行', 5),
+            line('第二题第二行', 6), line('A. 丙', 7), line('B. 丁', 8)])
+        self.assertEqual(qs[0]['options'][1]['text'], '乙')
+        self.assertEqual(qs[1]['stem'], '第二题第一行\n第二题第二行')
+
     def test_missing_answer_and_unknown_type_are_never_filled(self):
         qs,_=text_questions([block('1. 请说明原因')])
         self.assertEqual(qs[0]['answer'],'')
