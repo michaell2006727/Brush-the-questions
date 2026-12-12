@@ -109,10 +109,10 @@ fn valid_endpoint(value: &str) -> Option<Url> {
     Some(url)
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub struct NativeCredentials(pub tauri::plugin::PluginHandle<tauri::Wry>);
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 async fn secure(
     app: &AppHandle,
     command: &str,
@@ -135,7 +135,7 @@ async fn secure(
 pub async fn auth_exit(app: AppHandle) -> Result<(), AuthError> {
     secure(&app, "finish", None).await.map(|_| ())
 }
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn secure(_: &AppHandle, _: &str, _: Option<String>) -> Result<Option<String>, AuthError> {
     // No plaintext fallback on desktop/unsupported platforms.
     Err(AuthError::new("SECURE_STORAGE"))
@@ -282,14 +282,14 @@ async fn private_request(
 
 #[tauri::command]
 pub async fn import_pick(app: AppHandle) -> Result<Value, AuthError> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     return app
         .state::<NativeCredentials>()
         .0
         .run_mobile_plugin_async("pickImportDocument", json!({}))
         .await
         .map_err(|_| AuthError::new("UNAVAILABLE"));
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let _ = app;
         Err(AuthError::new("UNAVAILABLE"))

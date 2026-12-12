@@ -14,6 +14,44 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "macos")]
+fn macos_memory_exceeded(pid: u32) -> Result<bool, ()> {
+    // The worker starts its own process group, including converter children.
+    let result = Command::new("/bin/ps")
+        .args(["-o", "rss=", "-g", &pid.to_string()])
+        .output()
+        .map_err(|_| ())?;
+    let rss = std::str::from_utf8(&result.stdout).map_err(|_| ())?;
+    if !result.status.success() && !rss.trim().is_empty() {
+        return Err(());
+    }
+    memory_rows_exceeded(rss)
+}
+
+#[cfg(target_os = "macos")]
+fn memory_rows_exceeded(rss: &str) -> Result<bool, ()> {
+    let mut total = 0_u64;
+    for row in rss.split_whitespace() {
+        total = total
+            .checked_add(row.parse::<u64>().map_err(|_| ())?)
+            .ok_or(())?;
+    }
+    Ok(total > 1536 * 1024)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod memory_checks {
+    use super::*;
+    #[test]
+    fn counts_converter_children_and_rejects_invalid_memory_data() {
+        assert!(!memory_rows_exceeded("1024\n 2048").unwrap());
+        assert!(!memory_rows_exceeded("1572864").unwrap());
+        assert!(memory_rows_exceeded("1572864\n1").unwrap());
+        assert!(memory_rows_exceeded("invalid").is_err());
+        assert!(!macos_memory_exceeded(std::process::id()).unwrap());
+    }
+}
+
 pub fn start(store: AuthStore) {
     // One service process per database; the executable is configured by the operator.
     if std::env::var_os("BRUSH_DOCUMENT_PYTHON").is_none() {
@@ -176,6 +214,11 @@ fn run(
                 return Err(());
             }
             break;
+        }
+        #[cfg(target_os = "macos")]
+        if macos_memory_exceeded(child.id()).unwrap_or(true) {
+            kill_tree(&mut child);
+            return Err(());
         }
         std::thread::sleep(Duration::from_millis(200));
     }

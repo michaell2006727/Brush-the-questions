@@ -35,3 +35,11 @@ samples/private/
 Thumbs.db
 .DS_Store
 *.log
+
+# Generated mobile projects and Python cache
+apps/android/src-tauri/gen/
+__pycache__/
+*.pyc
+config/ios.local.env
+packages/ios-native/.tauri/
+packages/ios-native/ios/.build/

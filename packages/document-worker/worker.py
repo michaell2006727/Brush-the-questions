@@ -8,7 +8,10 @@ from parser import parse, ParseFailure
 if __name__ == '__main__':
     if os.name == 'posix':
         import resource
-        resource.setrlimit(resource.RLIMIT_AS, (1536*1024*1024, 1536*1024*1024))
+        # Darwin rejects address/data limits; the Rust parent bounds the process
+        # group's resident memory there. Linux retains its address-space cap.
+        if sys.platform != 'darwin':
+            resource.setrlimit(resource.RLIMIT_AS, (1536*1024*1024, 1536*1024*1024))
         resource.setrlimit(resource.RLIMIT_CPU, (240, 240))
     argument = sys.argv[1]
     if os.name == 'nt' and argument.startswith('\\\\?\\'):

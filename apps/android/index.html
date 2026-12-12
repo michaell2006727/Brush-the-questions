@@ -3,10 +3,18 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <title>个人刷题</title>
+    <title>快刷</title>
+    <style>body{margin:0;background:#f8f8f8}#app[inert]{visibility:hidden}</style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="launch-cover" role="status" aria-label="快刷正在启动">
+      <div class="launch-brand">
+        <img src="brand/kuaishua-mark.svg" alt="" width="144" height="144">
+        <h1>快刷</h1>
+        <p>针对在校大学生刷题的极简软件</p>
+      </div>
+    </div>
+    <div id="app" inert></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

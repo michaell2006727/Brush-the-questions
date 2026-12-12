@@ -26,7 +26,8 @@ def run():
              'BRUSH_DOCUMENT_TMP':str(work/'tmp'),'BRUSH_DOCUMENT_LOCK':str(work/'worker.lock')}
         log=(work/'server.log').open('wb')
         def start():
-            return subprocess.Popen([str(ROOT/'build/cargo-target/debug/brush-server.exe')],cwd=ROOT,env=env,stdout=log,stderr=log)
+            binary='brush-server.exe' if os.name=='nt' else 'brush-server'
+            return subprocess.Popen([str(ROOT/'build/cargo-target/debug'/binary)],cwd=ROOT,env=env,stdout=log,stderr=log)
         process=start()
         base=f'http://127.0.0.1:{port}/api/v1/'
         def call(path,body=None,token=None):

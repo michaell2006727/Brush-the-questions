@@ -1,6 +1,11 @@
 :root { font-family: system-ui, 'Microsoft YaHei', sans-serif; color: #171717; background: #f3f4f7; font-synthesis: none; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 body { margin: 0; }
+#launch-cover { position:fixed; inset:0; z-index:10000; display:grid; place-items:center; background:#f8f8f8; color:#111; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.launch-brand { display:flex; flex-direction:column; align-items:center; padding:16px; text-align:center; }
+.launch-brand img { width:clamp(80px,min(33vw,25dvh),175px); height:auto; margin-bottom:clamp(12px,4dvh,36px); }
+.launch-brand h1 { margin:0; font-size:clamp(42px,min(17vw,16dvh),88px); font-weight:800; line-height:1.1; }
+.launch-brand p { margin:clamp(10px,2.8dvh,24px) 0 0; font-size:clamp(13px,4vw,20px); line-height:1.4; }
 button, a { touch-action: manipulation; }
 button { font: inherit; }
 .shell { max-width: 560px; margin: auto; min-height: 100dvh; display: flex; flex-direction: column; background: #fff; padding-top: env(safe-area-inset-top); }
@@ -22,6 +27,7 @@ header { align-items:center; padding-block:12px; }
 .primary { display:block; width:100%; min-height:44px; border:0; border-radius:24px; background:#171717; color:#fff; font-size:16px; font-weight:600; margin-top:20px; }
 button:disabled { opacity:.55; cursor:wait; }
 .account-screen { flex:1; background:#f3f4f7; padding:16px; padding-bottom:calc(24px + env(safe-area-inset-bottom)); }
+.account-screen { min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
 .back-link { margin:0 8px 12px; }
 .account-form { padding:20px 15px; border-radius:18px; background:#fafbfc; box-shadow:0 6px 18px #1010100a; display:flex; flex-direction:column; gap:12px; }
 .account-form h1 { font-size:27px; margin:0; }

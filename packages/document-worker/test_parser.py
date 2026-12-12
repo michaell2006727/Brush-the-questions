@@ -95,6 +95,7 @@ class ParserTests(unittest.TestCase):
         from reportlab.lib.utils import ImageReader
         image=Image.new('RGB',(1400,600),'white');draw=ImageDraw.Draw(image)
         font_path=Path('C:/Windows/Fonts/arial.ttf')
+        if not font_path.exists():font_path=Path('/System/Library/Fonts/Supplemental/Arial.ttf')
         if not font_path.exists():font_path=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
         font=ImageFont.truetype(str(font_path),48)
         for y,t in enumerate(['1. What is shown in this document?', 'A. One    B. Two']):draw.text((40,60+y*100),t,font=font,fill='black')
