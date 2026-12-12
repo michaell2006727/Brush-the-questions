@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from parser import parse, ParseFailure, text_questions, table_questions
+from parser import parse, ParseFailure, text_questions, table_questions, unnumbered_questions
 
 
 def block(text, page=1):
@@ -23,6 +23,28 @@ class ParserTests(unittest.TestCase):
         qs,_=text_questions([block('1. 请选择（ B ）'),block('A. 甲   B. 乙')])
         self.assertEqual(qs[0]['answer'],'B')
         self.assertEqual([o['label'] for o in qs[0]['options']],['A','B'])
+
+    def test_unnumbered_sections_keep_answers_and_ambiguous_boundaries_restricted(self):
+        qs,loose=unnumbered_questions([block('[单选题]'),block('第一题（B）'),block('A. 甲'),block('B. 乙'),block('第二题'),block('A. 丙'),block('B. 丁'),block('[判断题]'),block('判断陈述（错）')])
+        self.assertEqual(len(qs),3)
+        self.assertEqual(qs[0]['answer'],'B')
+        self.assertEqual(qs[1]['answer'],'')
+        self.assertEqual(qs[2]['answer'],'错')
+        self.assertTrue(all(not q['can_grade'] for q in qs))
+        self.assertTrue(all('无题号拆分待核对' in q['issues'] for q in qs))
+        self.assertEqual(loose,[])
+
+    def test_unnumbered_unterminated_text_is_preserved(self):
+        qs,loose=unnumbered_questions([block('[单选题]'),block('题目'),block('A. 甲'),block('B. 乙'),block('未能确认的末尾文本')])
+        self.assertEqual(len(qs),1)
+        self.assertEqual(loose[0]['text'],'未能确认的末尾文本')
+        self.assertFalse(qs[0]['can_grade'])
+
+    def test_unnumbered_inline_answers_are_not_treated_as_options(self):
+        qs,_=unnumbered_questions([block('[单选题]'),block('第一题（ A ）'),block('A. 甲'),block('B. 乙'),block('第二题（ B ）'),block('A. 丙'),block('B. 丁')])
+        self.assertEqual(len(qs),2)
+        self.assertEqual([q['answer'] for q in qs],['A','B'])
+        self.assertEqual([[o['label'] for o in q['options']] for q in qs],[['A','B'],['A','B']])
 
     def test_missing_answer_and_unknown_type_are_never_filled(self):
         qs,_=text_questions([block('1. 请说明原因')])

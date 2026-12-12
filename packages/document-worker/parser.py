@@ -367,6 +367,83 @@ def table_questions(tables, mapping=None):
     return finalize(questions), evidence, []
 
 
+def unnumbered_questions(blocks):
+    """Recover only explicit labelled sections; all inferred boundaries require review."""
+    questions, loose, pending = [], [], []
+    section, current = None, None
+
+    def material(block):
+        return block['text'].strip()
+
+    def attach(q, block):
+        if block['location'] not in q['sources']:
+            q['sources'].append(block['location'])
+        q['images'].extend(i for i in block.get('images', []) if i not in q['images'])
+        q['issues'].extend(block.get('issues', []))
+
+    def start(parts, kind):
+        if not parts:
+            return None
+        q = blank_question(len(questions) + 1, '\n'.join(material(b) for b in parts),
+                           parts[0]['location'], [], ['无题号拆分待核对'])
+        q['type'] = kind
+        q['chapter'] = section
+        for b in parts:
+            attach(q, b)
+        return q
+
+    for block in blocks:
+        text = material(block)
+        if not text:
+            continue
+        heading = re.fullmatch(r'[\[【](单选题|多选题|判断题)[\]】]', text)
+        if heading:
+            if pending:
+                loose.extend(pending)
+            pending = []
+            section = heading.group(1)
+            current = None
+            continue
+        if section not in ('单选题', '多选题', '判断题'):
+            loose.append(block)
+            continue
+        if section == '判断题':
+            pending.append(block)
+            marks = re.findall(r'[（(]\s*(对|错|√|×|正确|错误)\s*[）)]', text)
+            if marks:
+                q = start(pending, 'true_false')
+                if len(marks) == 1:
+                    q['answer'] = marks[0]
+                    q['issues'].append('题内填写的答案需核对')
+                else:
+                    q['issues'].append('多处题内答案待核对')
+                questions.append(q)
+                pending = []
+            continue
+        # A stem can contain "（ A ）"; only treat a line as options when
+        # its first option label actually starts the line.
+        options = list(OPT.finditer(text)) if re.match(r'^[A-Z]\s*[.．、:：)）]', text) else []
+        first_label = (options[0][1] or options[0][2]) if options else None
+        if first_label == 'A' and pending:
+            current = start(pending, 'single_choice' if section == '单选题' else 'multi_choice')
+            questions.append(current)
+            pending = []
+        if options and current is not None and not pending:
+            attach(current, block)
+            for n, option in enumerate(options):
+                stop = options[n + 1].start() if n + 1 < len(options) else len(text)
+                current['options'].append({'label': option[1] or option[2], 'text': text[option.end():stop].strip()})
+        else:
+            # A continuation after options is ambiguous with the next stem. Keep
+            # it as evidence and flag the preceding item, never silently append.
+            if current is not None and not pending:
+                current['issues'].append('选项后文本与下一题边界待核对')
+            pending.append(block)
+    if pending:
+        loose.extend(pending)
+    return finalize(questions), loose
+
+
 def text_questions(blocks):
     questions, loose, current = [], [], None
     section = ''
@@ -530,7 +607,10 @@ def parse(path, mapping=None):
                 text_blocks = [b for b in blocks if b not in image_evidence]
                 if image_evidence:
                     warnings.append('图片内文字保留在原文中，未自动拆题')
-            questions, loose = text_questions(text_blocks)
+            if any(re.fullmatch(r'[\[【](单选题|多选题|判断题)[\]】]', b['text'].strip()) for b in text_blocks) and not any(QSTART.match(b['text'].strip()) for b in text_blocks):
+                questions, loose = unnumbered_questions(text_blocks)
+            else:
+                questions, loose = text_questions(text_blocks)
             loose.extend(image_evidence)
             previews = []
         if len(blocks) > MAX_BLOCKS:
