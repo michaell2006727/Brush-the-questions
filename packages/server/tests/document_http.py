@@ -106,7 +106,7 @@ def run():
             assert '（空 1）' in items[0]['practice_stem']
             assert [option['table']['rows'] for option in items[3]['options']] == [[['甲']], [['乙']]]
             assert '（A）' in items[3]['stem'] and '（A）' not in items[3]['practice_stem']
-            assert all(not q['can_grade'] and q['sources'][0]['paragraph'] for q in items)
+            assert all(q['can_grade'] and q['sources'][0]['paragraph'] for q in items), [(q['number'], q['issues']) for q in items]
             checks.append('Word grouped questions, shared options, ordered blanks and source persistence')
             # Mapping is explicit and private; no invalid/stale mapping can write a bank.
             mapping=upload('map.csv','foo,bar\n待映射原题,已有答案\n'.encode(),a)[1]

@@ -30,7 +30,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(qs[0]['answer'],'B')
         self.assertEqual(qs[1]['answer'],'')
         self.assertEqual(qs[2]['answer'],'错')
-        self.assertTrue(all(not q['can_grade'] for q in qs))
+        self.assertEqual([q['can_grade'] for q in qs], [False, False, True])
         self.assertTrue(all('无题号拆分待核对' in q['issues'] for q in qs))
         self.assertEqual(loose,[])
 
@@ -78,6 +78,16 @@ class ParserTests(unittest.TestCase):
             line('第二题第二行', 6), line('A. 丙', 7), line('B. 丁', 8)])
         self.assertEqual(qs[0]['options'][1]['text'], '乙')
         self.assertEqual(qs[1]['stem'], '第二题第一行\n第二题第二行')
+
+    def test_inline_answer_is_masked_and_gradeable_without_unrelated_warnings(self):
+        items, loose = text_questions([block('试卷标题'), block('1. 请选择（B）'),
+                                      block('A. 甲 B. 乙'), block('2. 请选择（D）'),
+                                      block('A. 丙 B. 丁')])
+        self.assertTrue(loose)
+        self.assertEqual(items[0]['stem'], '请选择（B）')
+        self.assertEqual(items[0]['practice_stem'], '请选择（　）')
+        self.assertTrue(items[0]['can_grade'])
+        self.assertFalse(items[1]['can_grade'])
 
     def test_missing_answer_and_unknown_type_are_never_filled(self):
         qs,_=text_questions([block('1. 请说明原因')])
@@ -199,7 +209,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([q['answer'] for q in qs], ['B', 'C', '已有原答案', ''])
         self.assertEqual(qs[2]['stem'], '原问题')
         self.assertIn('答题说明', qs[3]['stem'])
-        self.assertTrue(all(not q['can_grade'] for q in qs))
+        self.assertEqual([q['can_grade'] for q in qs], [True, True, False, False])
 
     def test_word_ordered_blanks_keep_separate_answers_and_shared_options(self):
         qs, _ = text_questions([
@@ -213,7 +223,7 @@ class ParserTests(unittest.TestCase):
                                               {'number': 2, 'answer': 'C'},
                                               {'number': 3, 'answer': 'A'}])
         self.assertIn('第二空（空 2）', question['practice_stem'])
-        self.assertFalse(question['can_grade'])
+        self.assertTrue(question['can_grade'])
 
     def test_word_local_subquestions_preserve_ambiguous_and_duplicate_answers(self):
         qs, loose = text_questions([
@@ -322,7 +332,7 @@ class ParserTests(unittest.TestCase):
         p=self.root/'scan.pdf';c=canvas.Canvas(str(p));c.drawImage(ImageReader(image),0,500,width=560,height=240);c.save()
         r=parse(p)
         self.assertGreaterEqual(len(r['questions']),1)
-        self.assertIn('OCR 识别待核对',r['questions'][0]['issues'])
+        self.assertIn('缺答案，待补充',r['questions'][0]['issues'])
         self.assertFalse(r['questions'][0]['can_grade'])
         self.assertTrue(r['images'])
 

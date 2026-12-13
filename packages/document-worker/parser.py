@@ -253,7 +253,7 @@ def pdf_blocks(path, out):
         if len(text.strip()) < 20 or has_images:
             for line in ocr(rendered):
                 blocks.append({'text': line['text'], 'location': {'kind': 'pdf', 'page': index + 1, 'box': line['box'], 'coordinate_space': 'page-image'},
-                               'issues': ['OCR 识别待核对'], 'images': [ident]})
+                               'issues': ['OCR 识别待核对'] if line['confidence'] < 0.95 else [], 'images': [ident]})
         else:
             for ln, line in enumerate(text.splitlines(), 1):
                 if line.strip():
@@ -328,13 +328,22 @@ def blank_question(number, text, location, images=None, issues=None):
 def finalize(questions):
     seen = Counter(q['stem'].strip() for q in questions)
     for q in questions:
-        if not q['answer'] and not (q.get('group') or q.get('blanks')):
+        if q['options'] and q['type'] != 'true_false':
+            word_blanks(q)
+        if not q['answer'] and not (q.get('group') or q.get('blanks') or q['type'] == 'true_false'):
             inline = INLINE_CHOICE.findall(q['stem'])
             if len(inline) == 1:
                 q['answer'] = inline[0]
                 q['issues'].append('题内填写的答案需核对')
             elif len(inline) > 1:
                 q['issues'].append('多处题内答案待核对')
+        if q['type'] == 'true_false' and not q['answer']:
+            marks = JUDGMENT_MARK.findall(q['stem'])
+            if len(marks) == 1:
+                q['answer'] = marks[0]
+            elif len(marks) > 1:
+                q['issues'].append('多处题内答案待核对')
+        practice_stem(q)
         if not q['stem'].strip():
             q['issues'].append('题干缺失或子题关系待核对')
         if not q['answer'].strip():
@@ -342,19 +351,26 @@ def finalize(questions):
         letters = [o['label'] for o in q['options']]
         if len(set(letters)) != len(letters) or (letters and letters != list('ABCDEFGHIJKLMNOPQRSTUVWXYZ')[:len(letters)]):
             q['issues'].append('选项缺失或顺序异常')
+        answer = re.sub(r'[\s,，、;；]', '', q['answer']).upper()
         if q['options']:
-            answer = re.sub(r'[\s,，、;；]', '', q['answer']).upper()
-            if answer and not set(answer) <= set(letters):
+            values = [blank['answer'] for blank in q['blanks']] if q.get('blanks') else [q['answer']]
+            if answer and any(set(re.sub(r'[\s,，、;；]', '', value).upper()) - set(letters)
+                              for value in values):
                 q['issues'].append('答案与选项匹配待核对')
             if q['type'] == 'short_answer':
                 q['type'] = 'multi_choice' if len(answer) > 1 else 'single_choice'
         if q['type'] in ('single_choice', 'multi_choice') and (
                 len(letters) < 2 or any(not o['text'] for o in q['options'])):
             q['issues'].append('选项缺失')
+        if q['type'] == 'single_choice' and q['answer'] and len(answer) != 1:
+            q['issues'].append('单选答案包含多个选项')
         if seen[q['stem'].strip()] > 1:
             q['issues'].append('疑似重复')
         q['issues'] = list(dict.fromkeys(q['issues']))
-        q['can_grade'] = bool(q['answer']) and not q['issues'] and q['type'] != 'short_answer'
+        informational = {'题内填写的答案需核对', '无题号拆分待核对', 'PDF 阅读顺序待核对',
+                         '逐空提取的题内答案需核对'}
+        q['can_grade'] = (bool(q['answer'].strip()) and q['type'] != 'short_answer'
+                          and not (set(q['issues']) - informational))
     if len(questions) > MAX_QUESTIONS:
         raise ParseFailure('候选题超过 2000 道，请拆分文件。')
     return questions
@@ -514,7 +530,14 @@ def unnumbered_questions(blocks):
         else:
             # A continuation after options is ambiguous with the next stem. Keep
             # it as evidence and flag the preceding item, never silently append.
-            if current is not None and not pending:
+            loc = block['location']
+            previous = last_option_location or {}
+            separated = (loc.get('kind') == previous.get('kind') == 'pdf'
+                         and loc.get('page') == previous.get('page')
+                         and isinstance(loc.get('line'), int)
+                         and isinstance(previous.get('line'), int)
+                         and loc['line'] > previous['line'] + 1)
+            if current is not None and not pending and not separated:
                 current['issues'].append('选项后文本与下一题边界待核对')
             pending.append(block)
     if pending:
@@ -595,6 +618,8 @@ def practice_stem(question):
         return
     elif question['options']:
         matches = word_answer_slots(question)
+        if not matches and question['answer']:
+            matches = list(INLINE_CHOICE.finditer(stem))
     else:
         # A written value immediately following an equals sign is an explicit blank.
         matches = list(WRITTEN_SLOT.finditer(stem)) if question.get('group') and not question['answer'] else []
@@ -605,11 +630,17 @@ def practice_stem(question):
             question['practice_stem'] = WRITTEN_SLOT.sub('（　）', stem)
             question['issues'].append('逐空提取的题内答案需核对')
         return
+    if len(matches) > 1:
+        question['practice_stem'] = ''.join(
+            stem[start:end] + '（　）'
+            for start, end in zip([0] + [m.end() for m in matches], [m.start() for m in matches])
+        ) + stem[matches[-1].end():]
     if len(matches) == 1 and question['answer']:
         match = matches[0]
         normalized = re.sub(r'[\s,，、]', '', question['answer'])
-        if re.sub(r'[\s,，、]', '', match[1]) == normalized:
-            question['practice_stem'] = stem[:match.start()] + '（　）' + stem[match.end():]
+        question['practice_stem'] = stem[:match.start()] + '（　）' + stem[match.end():]
+        if re.sub(r'[\s,，、]', '', match[1]).upper() != normalized.upper():
+            question['issues'].append('题内答案与参考答案不一致')
 
 
 def add_evidence(question, block):
@@ -906,12 +937,6 @@ def text_questions(blocks, *, word=False, warnings=None):
             answer_continuation = False
             empty_options = []
             current = blank_question(match[1], match[2], block['location'], block.get('images'), block.get('issues'))
-            inline = INLINE_CHOICE.findall(match[2]) if not word else []
-            if len(inline) == 1:
-                current['answer'] = inline[0]
-                current['issues'].append('题内填写的答案需核对')
-            elif len(inline) > 1:
-                current['issues'].append('多处题内答案待核对')
             current['chapter'] = section
             for kind, heading in [('single_choice', '单选'), ('single_choice', '单项选择'), ('multi_choice', '多选'), ('multi_choice', '多项选择'), ('true_false', '判断'), ('fill_blank', '填空')]:
                 if heading in section:
@@ -1073,13 +1098,5 @@ def parse(path, mapping=None):
             raise ParseFailure('未识别到带题号的题目或规范表格，请检查文档结构。')
         if loose:
             warnings.append('存在未归属内容，请在原文中核对')
-        for q in questions:
-            if suffix in ('.doc', '.docx', '.pdf'):
-                practice_stem(q)
-            if suffix not in ('.doc', '.docx'):
-                q['issues'].extend(warnings)
-            q['issues'] = list(dict.fromkeys(q['issues']))
-            if q['issues']:
-                q['can_grade'] = False
         return {'questions': questions, 'blocks': blocks, 'unassigned': loose,
                 'images': images, 'warnings': warnings, 'mapping_preview': previews}

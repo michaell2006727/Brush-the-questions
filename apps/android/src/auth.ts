@@ -4,7 +4,7 @@ export interface Session { account: Account; expires_at: number }
 export interface BankSummary { id: string; title: string; created_at: number }
 export interface ImportJob { id: string; filename: string; mode: 'direct' | 'agent'; status: 'uploaded' | 'queued' | 'processing' | 'mapping' | 'completed' | 'partial' | 'failed' | 'canceled'; bank_id: string | null; error: string; question_count: number; issue_count: number }
 export interface QuestionTable { rows: string[][]; blanks?: {row:number; column:number}[] }
-export interface OriginalQuestion { id: string; number: string; type: string; stem: string; practice_stem?: string; table?: QuestionTable; tables?: QuestionTable[]; options: {label:string;text:string;table?:QuestionTable}[]; answer:string; analysis:string; chapter:string; sources: Record<string,unknown>[]; images:string[]; issues:string[]; can_grade:boolean; source_attachment_id:string }
+export interface OriginalQuestion { id: string; number: string; type: string; stem: string; practice_stem?: string; blanks?: {number:number;answer:string}[]; table?: QuestionTable; tables?: QuestionTable[]; options: {label:string;text:string;table?:QuestionTable}[]; answer:string; analysis:string; chapter:string; sources: Record<string,unknown>[]; images:string[]; issues:string[]; can_grade:boolean; source_attachment_id:string }
 export interface ImportUpload { request_id: string; filename: string; mode: ImportJob['mode']; data: string }
 export interface AuthError { code: string }
 let browserToken: string | null = null
