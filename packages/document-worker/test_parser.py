@@ -19,6 +19,17 @@ class ParserTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_word_sequential_question_touching_numeric_stem(self):
+        questions, _ = text_questions([
+            block('53. 第一题（B）'), block('A. 甲 B. 乙'),
+            block('54.2020年发生了什么（A）'), block('A. 丙 B. 丁'),
+            block('55.25 是续行中的数值'),
+        ], word=True)
+        self.assertEqual([q['number'] for q in questions], ['53', '54'])
+        self.assertEqual([q['answer'] for q in questions], ['B', 'A'])
+        self.assertTrue(questions[1]['stem'].startswith('2020年'))
+        self.assertEqual([len(q['options']) for q in questions], [2, 2])
+
     def test_inline_answers_are_not_options(self):
         qs,_=text_questions([block('1. 请选择（ B ）'),block('A. 甲   B. 乙')])
         self.assertEqual(qs[0]['answer'],'B')

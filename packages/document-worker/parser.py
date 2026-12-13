@@ -853,6 +853,18 @@ def text_questions(blocks, *, word=False, warnings=None):
             loose.append(block)
             continue
         match = QSTART.match(text)
+        if word and not match and current and current['number'].isdigit() and current['options']:
+            # A question label can touch a date or another number in Word.
+            # Require sequential numbering and a fresh A option to distinguish it from a decimal.
+            numeric = re.fullmatch(r'(\d{1,5})[.．](\d.*)', text)
+            if numeric and int(numeric[1]) == int(current['number']) + 1:
+                for next_index in range(index + 1, len(numbered_blocks)):
+                    following = numbered_blocks[next_index]
+                    if following.get('text', '').strip() or 'table_blocks' in following:
+                        prefix, options = word_options(following.get('text', '').strip(), [])
+                        if options and not prefix and options[0]['label'] == 'A':
+                            match = numeric
+                        break
         sub = (WORD_SUBQUESTION.match(text) if word else None) or SUBQUESTION.match(text)
         if word and match and re.match(r'^\d{1,5}\s*[)）]', text):
             material = shared if shared is not None else current
