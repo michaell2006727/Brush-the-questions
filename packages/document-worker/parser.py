@@ -28,10 +28,12 @@ QSTART = re.compile(r'^\s*(?:第\s*)?(\d{1,5})\s*(?:[.．](?!\d)|[、:：)）]|�
 OPT = re.compile(r'(?:^|\s)([A-Z])\s*[.．、:：)）]\s*|(?:^|\s{2,})([A-Z])\s+')
 ANSWER = re.compile(r'^\s*(?:【|\[)?(?:参考|正确|标准)?答案(?:】|\])?\s*[:：]?\s*(.*)$')
 ANALYSIS = re.compile(r'^\s*(?:【|\[)?(?:原解析|答案解析|解析)(?:】|\])?\s*[:：]?\s*(.*)$')
+WORD_SHORT_ANSWER = re.compile(r'^答\s*[:：]\s*(.+)$')
 CHOICE_VALUE = r'[A-H](?:[\s,，、]*[A-H])*'
 INLINE_CHOICE = re.compile(r'[（(]\s*(' + CHOICE_VALUE + r')\s*[）)]')
 NUMBERED_BLANK = re.compile(
     r'_+[（(]\s*(\d{1,5})\s*[）)]\s*(' + CHOICE_VALUE + r')\s*_+'
+    r'|[（(]\s*(\d{1,5})\s*[）)]\s*(' + CHOICE_VALUE + r')(?=\s*(?:[，。；、！？,.;!?]|$))'
     r'|[（(]\s*(\d{1,5})\s*(' + CHOICE_VALUE + r')?\s*[）)]'
 )
 UNDERSCORED_CHOICE = re.compile(r'_+\s*(' + CHOICE_VALUE + r')\s*_+')
@@ -64,7 +66,9 @@ def ocr(image):
     if time.monotonic() - getattr(ocr, 'started', time.monotonic()) > 90:
         return [{'text': '[图片文字识别未完成，请对照原图]', 'box': [], 'confidence': 0.0}]
     if not hasattr(ocr, 'engine'):
-        ocr.engine = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, max_side_len=1280)
+        # A single worker handles one document at a time. Cap inference threads on larger hosts.
+        cpu_count = getattr(os, 'process_cpu_count', os.cpu_count)() or 1
+        ocr.engine = RapidOCR(intra_op_num_threads=min(6, cpu_count), inter_op_num_threads=1, max_side_len=1280)
     result, _ = ocr.engine(np.asarray(image.convert('RGB')))
     return [{'text': text, 'box': box, 'confidence': float(conf)}
             for box, text, conf in (result or [])]
@@ -551,8 +555,8 @@ def finish_word_group(material, children, expected, warnings):
     stem = material['stem']
     numbered = {}
     for match in NUMBERED_BLANK.finditer(stem):
-        number = str(int(match[1] or match[3]))
-        numbered.setdefault(number, []).append((match[2] or match[4] or '', match.span()))
+        number = str(int(match[1] or match[3] or match[5]))
+        numbered.setdefault(number, []).append((match[2] or match[4] or match[6] or '', match.span()))
     ordered = list(children)
     inline = list(UNDERSCORED_CHOICE.finditer(stem)) if not numbered else []
     order_matches = (not numbered and ordered == [str(i) for i in range(1, len(ordered) + 1)]
@@ -684,7 +688,7 @@ def text_questions(blocks, *, word=False, warnings=None):
                 and re.match(r'^\d{1,5}\s*[)）]', text) and WORD_OPTION.match(match[2])):
             # A local numbered option row needs evidence of a matching blank in its parent.
             material = shared if shared is not None else current
-            if any(m[2] or m[4] for m in NUMBERED_BLANK.finditer(material['stem'])):
+            if any(m[2] or m[4] or m[6] for m in NUMBERED_BLANK.finditer(material['stem'])):
                 sub = match
         if word and sub and expected and str(int(sub[1])) not in expected:
             if not match:
@@ -763,6 +767,8 @@ def text_questions(blocks, *, word=False, warnings=None):
         else:
             add_evidence(current, block)
             ans, explanation = ANSWER.match(text), ANALYSIS.match(text)
+            if word and not ans and current['type'] == 'short_answer' and not current['options']:
+                ans = WORD_SHORT_ANSWER.match(text)
             if ans:
                 if current['answer']:
                     current['issues'].append('多个答案片段待核对')

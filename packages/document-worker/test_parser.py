@@ -189,6 +189,18 @@ class ParserTests(unittest.TestCase):
         self.assertIn('子题第一问', qs[0]['stem'])
         self.assertTrue(all(q['can_grade'] for q in qs))
 
+    def test_word_answers_follow_parenthesized_number_or_short_answer_marker(self):
+        qs, _ = text_questions([
+            block('1、甲（1）B，乙（2）C 。'),
+            block('（1）A.甲 B.乙 C.丙'), block('（2）A.甲 B.乙 C.丙'),
+            block('二、简答题'), block('1、原问题'), block('答：已有原答案'),
+            block('2、另一问'), block('答题说明')
+        ], word=True)
+        self.assertEqual([q['answer'] for q in qs], ['B', 'C', '已有原答案', ''])
+        self.assertEqual(qs[2]['stem'], '原问题')
+        self.assertIn('答题说明', qs[3]['stem'])
+        self.assertTrue(all(not q['can_grade'] for q in qs))
+
     def test_word_ordered_blanks_keep_separate_answers_and_shared_options(self):
         qs, _ = text_questions([
             block('16、第一空（B），第二空（C），第三空（A）。'),
