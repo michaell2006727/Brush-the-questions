@@ -212,7 +212,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(question['blanks'], [{'number': 1, 'answer': 'B'},
                                               {'number': 2, 'answer': 'C'},
                                               {'number': 3, 'answer': 'A'}])
-        self.assertIn('第二空（空 2）', question['stem'])
+        self.assertIn('第二空（空 2）', question['practice_stem'])
         self.assertFalse(question['can_grade'])
 
     def test_word_local_subquestions_preserve_ambiguous_and_duplicate_answers(self):
@@ -248,6 +248,52 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([source['cell'] for source in first['sources'] if 'cell' in source], [1, 2])
         self.assertEqual(second['options'][0]['text'], '第一行\n续行')
         self.assertIn('跨行选项归属待核对', second['issues'])
+
+    def test_word_preserves_table_options_and_fill_table(self):
+        from docx import Document
+        document = Document()
+        document.add_paragraph('1、原题__B__。')
+        document.add_paragraph('A.   B.')
+        for value in ('甲', '乙'):
+            table = document.add_table(rows=1, cols=2)
+            table.cell(0, 0).text = value
+            table.cell(0, 1).text = value + '二'
+        document.add_paragraph('二、填表')
+        table = document.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = '已知条件'
+        path = self.root / 'table-exercises.docx'
+        document.save(path)
+
+        choice, fill = parse(path)['questions']
+        self.assertEqual(choice['answer'], 'B')
+        self.assertIn('__B__', choice['stem'])
+        self.assertNotIn('__B__', choice['practice_stem'])
+        self.assertEqual([o['table']['rows'] for o in choice['options']], [[['甲', '甲二']], [['乙', '乙二']]])
+        self.assertEqual(fill['table'], {'rows': [['已知条件', '']], 'blanks': [{'row': 1, 'column': 2}]})
+        self.assertFalse(fill['can_grade'])
+
+    def test_word_subquestions_inherit_images_and_keep_answer_continuations(self):
+        parent = block('1. 观察下图，回答问题')
+        parent['images'] = ['image-1']
+        qs, _ = text_questions([
+            parent, block('1）第一问？'), block('答：第一行'), block('第二行'),
+            block('2）第二问？'), block('答：第二个答案'),
+            block('2. 阅读说明，回答问题'), block('【问题1】第三问？'), block('答：第三个答案'),
+            block('【问题2】第四问？'), block('答：第四个答案')
+        ], word=True)
+        self.assertEqual([q['number'] for q in qs], ['1.1', '1.2', '2.1', '2.2'])
+        self.assertEqual([q['images'] for q in qs[:2]], [['image-1'], ['image-1']])
+        self.assertEqual(qs[0]['answer'], '第一行\n第二行')
+        self.assertNotIn('第二行', qs[0]['stem'])
+        self.assertEqual(qs[-1]['answer'], '第四个答案')
+
+    def test_pdf_standalone_reference_follows_the_previous_judgment(self):
+        qs, _ = unnumbered_questions([
+            block('[判断题]'), block('甲（对）'), block('P8', 2), block('乙（错）', 2)
+        ])
+        self.assertEqual([q['stem'] for q in qs], ['甲（对）', '乙（错）'])
+        self.assertEqual(qs[0]['textbook_pages'], ['P8'])
+        self.assertEqual(qs[0]['sources'][-1]['page'], 2)
 
     def test_plain_section_headings_do_not_guess_true_false_answers(self):
         qs,_=text_questions([block('单项选择题'),block('1、原题'),block('A、甲 B、乙'),block('判断题'),block('1、陈述（ ）')])

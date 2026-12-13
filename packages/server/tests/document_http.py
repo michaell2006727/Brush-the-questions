@@ -88,6 +88,10 @@ def run():
             word.add_paragraph('A. 丙 B. 丁')
             word.add_paragraph('（2）第一问（A）')
             word.add_paragraph('（3）第二问（B）')
+            word.add_paragraph('4、表格选项（A）')
+            word.add_paragraph('A.   B.')
+            for value in ('甲', '乙'):
+                word.add_table(rows=1, cols=1).cell(0, 0).text = value
             content = io.BytesIO()
             word.save(content)
             status, word_job = upload('groups.docx', content.getvalue(), a)
@@ -95,10 +99,13 @@ def run():
             imported = wait_job(word_job['id'], a)
             assert imported['status'] == 'partial', imported
             items = call(f'banks/{imported["bank_id"]}/questions', token=a)[1]['items']
-            assert [(q['number'], q['answer']) for q in items] == [('1', 'B；A'), ('2', 'A'), ('3', 'B')]
+            assert [(q['number'], q['answer']) for q in items] == [('1', 'B；A'), ('2', 'A'), ('3', 'B'), ('4', 'A')]
             assert items[0]['blanks'] == [{'number': 1, 'answer': 'B'}, {'number': 2, 'answer': 'A'}]
             assert items[1]['group']['number'] == '2-3'
             assert items[1]['options'] == items[2]['options']
+            assert '（空 1）' in items[0]['practice_stem']
+            assert [option['table']['rows'] for option in items[3]['options']] == [[['甲']], [['乙']]]
+            assert '（A）' in items[3]['stem'] and '（A）' not in items[3]['practice_stem']
             assert all(not q['can_grade'] and q['sources'][0]['paragraph'] for q in items)
             checks.append('Word grouped questions, shared options, ordered blanks and source persistence')
             # Mapping is explicit and private; no invalid/stale mapping can write a bank.

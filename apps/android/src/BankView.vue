@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import QuestionTable from './QuestionTable.vue'
 import { auth, message, type OriginalQuestion } from './auth'
 const props=defineProps<{bankId:string}>()
 const items=ref<OriginalQuestion[]>([]), total=ref(0), error=ref(''), busy=ref(false)
@@ -36,10 +37,15 @@ onMounted(load)
     <p v-if="error" role="alert">{{error}}</p>
     <article v-for="(q,index) in items" :key="q.id">
       <div class="meta">{{index+1}} · {{types[q.type] || q.type}} <span v-if="q.chapter">· {{q.chapter}}</span></div>
-      <h2>{{q.stem}}</h2>
-      <p v-for="o in q.options" :key="o.label">{{o.label}}. {{o.text}}</p>
+      <h2>{{q.practice_stem ?? q.stem}}</h2>
+      <QuestionTable v-if="q.table?.blanks?.length" :table="q.table" />
+      <QuestionTable v-for="(table, index) in q.tables" :key="index" :table="table" />
+      <template v-for="(option, index) in q.options" :key="index">
+        <div v-if="option.table"><p>{{option.label}}.</p><QuestionTable :table="option.table" /></div>
+        <p v-else>{{option.label}}. {{option.text}}</p>
+      </template>
       <div v-if="q.issues.length" class="issues"><strong>需核对</strong><p v-for="issue in q.issues" :key="issue">{{issue}}</p></div>
-      <details><summary>已有答案与原解析</summary><p>答案：{{q.answer || '待补充'}}</p><p v-if="q.analysis">原解析：{{q.analysis}}</p></details>
+      <details><summary>已有答案与原解析</summary><p>答案：{{q.answer || '待补充'}}</p><p v-if="q.analysis">原解析：{{q.analysis}}</p><QuestionTable v-if="q.table" :table="{rows:q.table.rows}" /></details>
       <button class="light-button" @click="source=q">查看来源</button>
       <div v-for="id in q.images" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看原图 / 页面</button><img v-else :src="pictures[id]" alt="原文图片或页面" loading="lazy"></div>
     </article>

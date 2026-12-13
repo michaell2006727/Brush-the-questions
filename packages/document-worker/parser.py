@@ -28,14 +28,20 @@ QSTART = re.compile(r'^\s*(?:第\s*)?(\d{1,5})\s*(?:[.．](?!\d)|[、:：)）]|�
 OPT = re.compile(r'(?:^|\s)([A-Z])\s*[.．、:：)）]\s*|(?:^|\s{2,})([A-Z])\s+')
 ANSWER = re.compile(r'^\s*(?:【|\[)?(?:参考|正确|标准)?答案(?:】|\])?\s*[:：]?\s*(.*)$')
 ANALYSIS = re.compile(r'^\s*(?:【|\[)?(?:原解析|答案解析|解析)(?:】|\])?\s*[:：]?\s*(.*)$')
+WRITTEN_SLOT = re.compile(r'(?<=[=＝])[ \t]*[（(]\s*([^（）()\n]+?)\s*[）)]')
 WORD_SHORT_ANSWER = re.compile(r'^答\s*[:：]\s*(.+)$')
-CHOICE_VALUE = r'[A-H](?:[\s,，、]*[A-H])*'
+CHOICE_VALUE = r'[A-Z](?:[\s,，、]*[A-Z])*'
+JUDGMENT_MARK = re.compile(r'[（(]\s*(对|错|√|×|正确|错误)\s*[）)]')
+TEXTBOOK_PAGE = re.compile(r'P\.?\s*\d+(?:\s*[-–—~～]\s*\d+)?', re.I)
+WORD_SUBQUESTION = re.compile(r'^【问题\s*(\d{1,5})】\s*(.*)$')
+SHARED_PROMPT = re.compile(r'(?:回答|完成)(?:下列|以下|各)?(?:问题|各题|小题)|补充完整')
 INLINE_CHOICE = re.compile(r'[（(]\s*(' + CHOICE_VALUE + r')\s*[）)]')
 NUMBERED_BLANK = re.compile(
     r'_+[（(]\s*(\d{1,5})\s*[）)]\s*(' + CHOICE_VALUE + r')\s*_+'
     r'|[（(]\s*(\d{1,5})\s*[）)]\s*(' + CHOICE_VALUE + r')(?=\s*(?:[，。；、！？,.;!?]|$))'
     r'|[（(]\s*(\d{1,5})\s*(' + CHOICE_VALUE + r')?\s*[）)]'
 )
+SPACED_CHOICE = re.compile(r'(?<=\s{2})(' + CHOICE_VALUE + r')(?=\s{2,}[，。；！？,.;!?]|\s{2,}(?:用于|是|不))')
 UNDERSCORED_CHOICE = re.compile(r'_+\s*(' + CHOICE_VALUE + r')\s*_+')
 WORD_RANGE = re.compile(r'^(?:第\s*)?(\d{1,5})\s*[-–—~～－至到]\s*(\d{1,5})\s*(?:题(?:共用(?:题干|材料|选项))?)?\s*[、.．:：]?\s*$')
 SUBQUESTION = re.compile(r'^[（(](\d{1,5})[）)]\s*(.*)$')
@@ -213,6 +219,8 @@ def document_blocks(path, out):
                                    'issues': ['OCR 识别待核对', '图片对应关系待核对'], 'images': [ident]})
             if ids and not text.strip():
                 blocks.append({'text': '[原文图片]', 'location': location, 'images': ids, 'issues': ['图片对应关系待核对']})
+            elif not text.strip() and 'table' in location:
+                blocks.append({'text': '', 'location': location, 'images': [], 'issues': []})
     return blocks, images
 
 
@@ -435,8 +443,12 @@ def unnumbered_questions(blocks):
             loose.append(block)
             continue
         if section == '判断题':
+            if not pending and questions and questions[-1]['type'] == 'true_false' and TEXTBOOK_PAGE.fullmatch(text):
+                attach(questions[-1], block)
+                questions[-1].setdefault('textbook_pages', []).append(text)
+                continue
             pending.append(block)
-            marks = re.findall(r'[（(]\s*(对|错|√|×|正确|错误)\s*[）)]', text)
+            marks = JUDGMENT_MARK.findall(text)
             if marks:
                 q = start(pending, 'true_false')
                 if len(marks) == 1:
@@ -540,6 +552,66 @@ def word_options(value, existing, allow_brackets=True):
     return value[:markers[0][0].start()].strip() if markers else value, options
 
 
+def word_table(blocks):
+    rows = {}
+    for block in blocks:
+        location = block['location']
+        rows.setdefault(location['row'], {}).setdefault(location['cell'], []).append(block['text'].strip())
+    columns = range(min(cell for row in rows.values() for cell in row), max(cell for row in rows.values() for cell in row) + 1)
+    return [['\n'.join(value for value in row.get(cell, []) if value) for cell in columns]
+            for row in rows.values() if any(value for values in row.values() for value in values)]
+
+
+def word_tables(blocks):
+    tables = {}
+    token_stream = []
+    for block in blocks:
+        table = block['location'].get('table')
+        if table is None:
+            token_stream.append(block)
+        else:
+            if table not in tables:
+                tables[table] = []
+                token_stream.append({'table_blocks': tables[table]})
+            tables[table].append(block)
+    return token_stream
+
+
+def word_answer_slots(question):
+    """Use the option set to distinguish written answer marks from surrounding text."""
+    labels = {option['label'] for option in question['options']}
+    if not labels:
+        return []
+    candidates = sorted((match for pattern in (INLINE_CHOICE, UNDERSCORED_CHOICE, SPACED_CHOICE)
+                         for match in pattern.finditer(question['stem'])), key=lambda match: match.start())
+    return [match for match in candidates if set(re.sub(r'[\s,，、]', '', match[1])) <= labels]
+
+
+def practice_stem(question):
+    stem = question['stem']
+    if question['type'] == 'true_false':
+        matches = list(JUDGMENT_MARK.finditer(stem))
+    elif question.get('blanks'):
+        return
+    elif question['options']:
+        matches = word_answer_slots(question)
+    else:
+        # A written value immediately following an equals sign is an explicit blank.
+        matches = list(WRITTEN_SLOT.finditer(stem)) if question.get('group') and not question['answer'] else []
+        if matches:
+            question['blanks'] = [{'number': index, 'answer': match[1]}
+                                  for index, match in enumerate(matches, 1)]
+            question['answer'] = '；'.join(match[1] for match in matches)
+            question['practice_stem'] = WRITTEN_SLOT.sub('（　）', stem)
+            question['issues'].append('逐空提取的题内答案需核对')
+        return
+    if len(matches) == 1 and question['answer']:
+        match = matches[0]
+        normalized = re.sub(r'[\s,，、]', '', question['answer'])
+        if re.sub(r'[\s,，、]', '', match[1]) == normalized:
+            question['practice_stem'] = stem[:match.start()] + '（　）' + stem[match.end():]
+
+
 def add_evidence(question, block):
     question['sources'].append(block['location'])
     question['images'].extend(x for x in block.get('images', []) if x not in question['images'])
@@ -561,10 +633,21 @@ def finish_word_group(material, children, expected, warnings):
     inline = list(UNDERSCORED_CHOICE.finditer(stem)) if not numbered else []
     order_matches = (not numbered and ordered == [str(i) for i in range(1, len(ordered) + 1)]
                      and len(inline) == len(ordered))
-    blank_spans = [span for number, slots in numbered.items() if number in children for _, span in slots]
+    blank_spans = [span for number, slots in numbered.items()
+                   for answer, span in slots if number in children or answer]
     if order_matches:
         blank_spans = [match.span() for match in inline]
     blank_spans.sort()
+    # An image anchored to the first question after a shared prompt can serve the entire group.
+    if children and not material['images'] and SHARED_PROMPT.search(stem):
+        image_children = [child for child in children.values() if child['images']]
+        if len(image_children) == 1:
+            image_child = image_children[0]
+            material['images'] = list(image_child['images'])
+            for source in image_child['sources']:
+                if 'line' not in source and source not in material['sources']:
+                    material['sources'].append(source)
+            material['issues'].append('共用图片归属待核对')
     for index, (number, child) in enumerate(children.items()):
         child['group'] = {'number': material['number'], 'sub_number': number, 'stem': stem}
         slots = numbered.get(number, [])
@@ -587,6 +670,8 @@ def finish_word_group(material, children, expected, warnings):
                 child['issues'].append('题内填写的答案需核对')
             elif len(own_answers) > 1:
                 child['issues'].append('多处题内答案待核对')
+        if not child['options'] and not child['answer'] and child['stem'].strip():
+            child['issues'].append('作答内容与原题边界待核对')
         if len(slots) > 1 or (not slots and (not child['stem'].strip() or numbered)):
             child['issues'].append('组合题子题关系需核对')
         child['sources'] = list(material['sources']) + child['sources']
@@ -607,21 +692,22 @@ def finish_word_group(material, children, expected, warnings):
 def word_blanks(question):
     if question.get('group') or question['answer']:
         return
-    pattern = INLINE_CHOICE if question['options'] else UNDERSCORED_CHOICE
-    matches = list(pattern.finditer(question['stem']))
-    if len(matches) < 2:
-        return
-    if question['options']:
-        labels = {option['label'] for option in question['options']}
-        if any(not set(re.sub(r'[\s,，、]', '', m[1])) <= labels for m in matches):
-            return
-    question['blanks'] = [{'number': index, 'answer': match[1]}
-                          for index, match in enumerate(matches, 1)]
-    question['answer'] = '；'.join(match[1] for match in matches)
-    labels = iter(range(1, len(matches) + 1))
-    question['stem'] = pattern.sub(lambda _: '（空 ' + str(next(labels)) + '）', question['stem'])
-    question['type'] = 'fill_blank'
-    question['issues'].append('逐空提取的题内答案需核对')
+    matches = (word_answer_slots(question) if question['options'] else
+               list(UNDERSCORED_CHOICE.finditer(question['stem'])))
+    if len(matches) == 1 and question['options']:
+        question['answer'] = matches[0][1]
+        question['issues'].append('题内填写的答案需核对')
+    elif len(matches) > 1:
+        question['blanks'] = [{'number': index, 'answer': match[1]}
+                              for index, match in enumerate(matches, 1)]
+        question['answer'] = '；'.join(match[1] for match in matches)
+        result, offset = [], 0
+        for index, match in enumerate(matches, 1):
+            result.extend((question['stem'][offset:match.start()], f'（空 {index}）'))
+            offset = match.end()
+        question['practice_stem'] = ''.join(result) + question['stem'][offset:]
+        question['type'] = 'fill_blank'
+        question['issues'].append('逐空提取的题内答案需核对')
 
 
 def text_questions(blocks, *, word=False, warnings=None):
@@ -632,6 +718,9 @@ def text_questions(blocks, *, word=False, warnings=None):
     shared = None
     children, expected = {}, []
     skipping_duplicate = False
+    answer_continuation = False
+    empty_options = []
+    fill_heading = None
     warnings = [] if warnings is None else warnings
 
     def close_group():
@@ -644,7 +733,62 @@ def text_questions(blocks, *, word=False, warnings=None):
         shared, children, expected = None, {}, []
         skipping_duplicate = False
 
-    for block in blocks:
+    def add_fill_table(table_blocks, heading, *, heading_after=False):
+        first = table_blocks[0]
+        q = blank_question(len(questions) + 1, '填表', heading['location'])
+        q['type'], q['chapter'] = 'fill_blank', heading['text'].strip()
+        rows = word_table(table_blocks)
+        q['table'] = {'rows': rows}
+        blank_cells = [{'row': row_index, 'column': col_index}
+                       for row_index, row in enumerate(rows, 1)
+                       for col_index, cell in enumerate(row, 1)
+                       if not cell.strip() or re.fullmatch(r'[_＿]{2,}', cell.strip())]
+        if blank_cells:
+            q['table']['blanks'] = blank_cells
+        if heading_after:
+            q['sources'] = [first['location'], heading['location']]
+        for item in table_blocks:
+            add_evidence(q, item)
+        q['issues'].append('填表的待填单元格与原答案待核对' if blank_cells else '原表已填写，待填单元格无法确认')
+        questions.append(q)
+
+    numbered_blocks = word_tables(blocks) if word else blocks
+    for index, block in enumerate(numbered_blocks):
+        if word and 'table_blocks' in block:
+            table_blocks = block['table_blocks']
+            following = numbered_blocks[index+1] if index+1 < len(numbered_blocks) else {}
+            following_text = following.get('text', '').strip()
+            if fill_heading or (not empty_options and re.fullmatch(r'[一二三四五六七八九十]+[、.．]\s*填表[：:]?', following_text)):
+                add_fill_table(table_blocks, fill_heading or following, heading_after=not fill_heading)
+                current = None
+                empty_options = []
+                answer_continuation = False
+                continue
+            if current and empty_options:
+                option = empty_options.pop(0)
+                option['table'] = {'rows': word_table(table_blocks)}
+                option['text'] = '\n'.join(' / '.join(cell for cell in row if cell) for row in option['table']['rows'])
+                for item in table_blocks:
+                    add_evidence(current, item)
+                continue
+            if current:
+                cells = [word_options(item['text'].strip(), []) for item in table_blocks if item['text'].strip()]
+                if cells and all(options and not prefix for prefix, options in cells):
+                    for _, options in cells:
+                        current['options'].extend(options)
+                    for item in table_blocks:
+                        add_evidence(current, item)
+                    continue
+                if not current['options']:
+                    current.setdefault('tables', []).append({'rows': word_table(table_blocks)})
+                    for item in table_blocks:
+                        add_evidence(current, item)
+                    continue
+            # A table with no firm association stays available as original evidence.
+            loose.extend(table_blocks)
+            if current:
+                current['issues'].append('表格归属待核对')
+            continue
         # OCR engines can put question and option fragments in separate blocks.
         text = block['text'].strip()
         if not text:
@@ -672,10 +816,18 @@ def text_questions(blocks, *, word=False, warnings=None):
             section = text
             current = None
             close_group()
+            fill_heading = block if word and re.search(r'[、.．]\s*填表[：:]?$', text) else None
+            answer_continuation = False
+            empty_options = []
             loose.append(block)
             continue
         match = QSTART.match(text)
-        sub = SUBQUESTION.match(text)
+        sub = (WORD_SUBQUESTION.match(text) if word else None) or SUBQUESTION.match(text)
+        if word and match and re.match(r'^\d{1,5}\s*[)）]', text):
+            material = shared if shared is not None else current
+            if (material and SHARED_PROMPT.search(material['stem'])
+                    and (children or int(match[1]) == 1)):
+                sub = match
         shared_options_header = re.fullmatch(r'(?:共用|共享)选项(?:\s*[:：]\s*(.*))?', text) if word else None
         if shared_options_header and shared is not None and current is None:
             if not shared_options_header[1]:
@@ -701,6 +853,8 @@ def text_questions(blocks, *, word=False, warnings=None):
             continue
         if word and sub and (shared is not None or current is not None):
             skipping_duplicate = False
+            answer_continuation = False
+            empty_options = []
             if shared is None:
                 shared = current
                 questions.pop()
@@ -749,6 +903,8 @@ def text_questions(blocks, *, word=False, warnings=None):
             continue
         if match:
             close_group()
+            answer_continuation = False
+            empty_options = []
             current = blank_question(match[1], match[2], block['location'], block.get('images'), block.get('issues'))
             inline = INLINE_CHOICE.findall(match[2]) if not word else []
             if len(inline) == 1:
@@ -760,6 +916,8 @@ def text_questions(blocks, *, word=False, warnings=None):
             for kind, heading in [('single_choice', '单选'), ('single_choice', '单项选择'), ('multi_choice', '多选'), ('multi_choice', '多项选择'), ('true_false', '判断'), ('fill_blank', '填空')]:
                 if heading in section:
                     current['type'] = kind
+            if word and re.search(r'单选|单项选择', section) and re.search(r'多选|多项选择', section):
+                current['type'] = 'short_answer'
             questions.append(current)
         elif current is None:
             loose.append(block)
@@ -773,9 +931,14 @@ def text_questions(blocks, *, word=False, warnings=None):
                 if current['answer']:
                     current['issues'].append('多个答案片段待核对')
                 current['answer'] += ('\n' if current['answer'] else '') + ans[1]
+                answer_continuation = word and bool(WORD_SHORT_ANSWER.match(text)) and current['type'] == 'short_answer'
                 continue
             if explanation:
+                answer_continuation = False
                 current['analysis'] += ('\n' if current['analysis'] else '') + explanation[1]
+                continue
+            if answer_continuation and not block.get('images'):
+                current['answer'] += '\n' + text
                 continue
         value = current['stem'] if match else text
         if word:
@@ -787,7 +950,17 @@ def text_questions(blocks, *, word=False, warnings=None):
                     current['issues'].append('选项前的原文归属待核对')
                     current['stem'] += '\n' + prefix
                 current['options'].extend(options)
+                empty_options = []
+                if all(not option['text'] for option in options):
+                    table_run = 0
+                    for next_block in numbered_blocks[index+1:index+1+len(options)+1]:
+                        if 'table_blocks' not in next_block:
+                            break
+                        table_run += 1
+                    if table_run == len(options):
+                        empty_options = options
             elif not match:
+                empty_options = []
                 previous = current['sources'][-2]
                 location = block['location']
                 if current['options'] and 'table' not in location and (
@@ -901,6 +1074,8 @@ def parse(path, mapping=None):
         if loose:
             warnings.append('存在未归属内容，请在原文中核对')
         for q in questions:
+            if suffix in ('.doc', '.docx', '.pdf'):
+                practice_stem(q)
             if suffix not in ('.doc', '.docx'):
                 q['issues'].extend(warnings)
             q['issues'] = list(dict.fromkeys(q['issues']))
