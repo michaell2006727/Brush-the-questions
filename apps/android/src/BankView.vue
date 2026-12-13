@@ -7,9 +7,16 @@ const pictures=ref<Record<string,string>>({})
 const source=ref<OriginalQuestion|null>(null)
 const evidence=ref<{text:string;location:Record<string,unknown>}[]>([]), evidenceOffset=ref(0), showingEvidence=ref(false)
 const evidenceImages=ref<string[]>([])
+const evidenceWarnings=ref<string[]>([])
 const visibleEvidence=computed(()=>evidence.value.slice(evidenceOffset.value,evidenceOffset.value+30))
-function locationText(loc:Record<string,unknown>) { return loc.kind==='pdf' ? `第 ${loc.page} 页${loc.line ? ' · 第 '+loc.line+' 行' : ''}` : loc.kind==='table' ? `${loc.sheet} · 第 ${loc.row} 行` : `Word 第 ${loc.paragraph} 段` }
-async function openEvidence() {try {const result=await auth.bankEvidence(props.bankId);evidence.value=result.blocks ?? [];evidenceImages.value=result.images ?? [];evidenceOffset.value=0;showingEvidence.value=true} catch(e){error.value=message(e)}}
+function locationText(loc:Record<string,unknown>) {
+  const line = loc.line ? ` · 第 ${loc.line} 行` : ''
+  if (loc.kind === 'pdf') return `第 ${loc.page} 页${line}`
+  if (loc.kind === 'table') return `${loc.sheet} · 第 ${loc.row} 行`
+  const cell = loc.table ? ` · 表 ${loc.table} 第 ${loc.row} 行第 ${loc.cell} 列` : ''
+  return `Word 第 ${loc.paragraph} 段${line}${cell}`
+}
+async function openEvidence() {try {const result=await auth.bankEvidence(props.bankId);evidence.value=result.blocks ?? [];evidenceImages.value=result.images ?? [];evidenceWarnings.value=result.warnings ?? [];evidenceOffset.value=0;showingEvidence.value=true} catch(e){error.value=message(e)}}
 const types:Record<string,string>={single_choice:'单选题',multi_choice:'多选题',true_false:'判断题',fill_blank:'填空题',short_answer:'简答题'}
 async function load() {
   if(busy.value) return
@@ -39,7 +46,7 @@ onMounted(load)
     <button v-if="items.length<total || error" class="light-button" :disabled="busy" @click="load">{{busy?'加载中…':'继续加载'}}</button>
     <p v-else-if="busy">加载中…</p>
     <div v-if="source" class="source"><button class="light-button" @click="source=null">关闭来源</button><h2>原文位置</h2><p v-for="(loc,i) in source.sources" :key="i">{{locationText(loc)}}</p></div>
-    <div v-if="showingEvidence" class="source"><button class="light-button" @click="showingEvidence=false">关闭原文</button><p>包含未归属内容 · 共 {{evidence.length}} 段</p><div v-for="id in evidenceImages" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看文档原图 / 页面</button><img v-else :src="pictures[id]" alt="文档原图或页面"></div><article v-for="(b,i) in visibleEvidence" :key="i"><small>{{locationText(b.location)}}</small><p>{{b.text}}</p></article><button class="light-button" :disabled="evidenceOffset===0" @click="evidenceOffset=Math.max(0,evidenceOffset-30)">上一页</button><button class="light-button" :disabled="evidenceOffset+30>=evidence.length" @click="evidenceOffset+=30">下一页</button></div>
+    <div v-if="showingEvidence" class="source"><button class="light-button" @click="showingEvidence=false">关闭原文</button><p>包含未归属内容 · 共 {{evidence.length}} 段</p><p v-for="warning in evidenceWarnings" :key="warning">{{warning}}</p><div v-for="id in evidenceImages" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看文档原图 / 页面</button><img v-else :src="pictures[id]" alt="文档原图或页面"></div><article v-for="(b,i) in visibleEvidence" :key="i"><small>{{locationText(b.location)}}</small><p>{{b.text}}</p></article><button class="light-button" :disabled="evidenceOffset===0" @click="evidenceOffset=Math.max(0,evidenceOffset-30)">上一页</button><button class="light-button" :disabled="evidenceOffset+30>=evidence.length" @click="evidenceOffset+=30">下一页</button></div>
   </section>
 </template>
 <style scoped>

@@ -28,6 +28,21 @@ QSTART = re.compile(r'^\s*(?:第\s*)?(\d{1,5})\s*(?:[.．](?!\d)|[、:：)）]|�
 OPT = re.compile(r'(?:^|\s)([A-Z])\s*[.．、:：)）]\s*|(?:^|\s{2,})([A-Z])\s+')
 ANSWER = re.compile(r'^\s*(?:【|\[)?(?:参考|正确|标准)?答案(?:】|\])?\s*[:：]?\s*(.*)$')
 ANALYSIS = re.compile(r'^\s*(?:【|\[)?(?:原解析|答案解析|解析)(?:】|\])?\s*[:：]?\s*(.*)$')
+CHOICE_VALUE = r'[A-H](?:[\s,，、]*[A-H])*'
+INLINE_CHOICE = re.compile(r'[（(]\s*(' + CHOICE_VALUE + r')\s*[）)]')
+NUMBERED_BLANK = re.compile(
+    r'_+[（(]\s*(\d{1,5})\s*[）)]\s*(' + CHOICE_VALUE + r')\s*_+'
+    r'|[（(]\s*(\d{1,5})\s*(' + CHOICE_VALUE + r')?\s*[）)]'
+)
+UNDERSCORED_CHOICE = re.compile(r'_+\s*(' + CHOICE_VALUE + r')\s*_+')
+WORD_RANGE = re.compile(r'^(?:第\s*)?(\d{1,5})\s*[-–—~～－至到]\s*(\d{1,5})\s*(?:题(?:共用(?:题干|材料|选项))?)?\s*[、.．:：]?\s*$')
+SUBQUESTION = re.compile(r'^[（(](\d{1,5})[）)]\s*(.*)$')
+WORD_OPTION = re.compile(
+    r'(?<![A-Za-z0-9._/＠@（(])([A-Z])\s*[.．、:：)）]\s*'
+    r'|(?<!\S)[（(]([A-Z])[）)](?:\s+|(?=$))'
+    r'|(?<!\S)([A-Z])\s+(?![\s.．、:：)）])'
+)
+BARE_WORD_OPTION = re.compile(r'(?:(?<=\s{2})|^)([A-Z])(?=\s|[\u3400-\u9fff])\s*')
 
 
 class ParseFailure(Exception):
@@ -126,6 +141,11 @@ def document_blocks(path, out):
                         location.update(table=tables.index(table)+1,
                                         row=list(table).index(row)+1,
                                         cell=list(row).index(ancestor)+1)
+            indent = p.find('w:pPr/w:ind', NS)
+            if indent is not None:
+                left = indent.get('{' + NS['w'] + '}start') or indent.get('{' + NS['w'] + '}left')
+                if left is not None:
+                    location['indent'] = left
             # Word often stores several questions in one paragraph, separated
             # by line breaks or tabs. Preserve their reading order and spacing.
             pieces = []
@@ -157,9 +177,10 @@ def document_blocks(path, out):
                     elif kind in ('upperLetter', 'lowerLetter') and counts[count_key] <= 26:
                         text = chr((65 if kind == 'upperLetter' else 97) + counts[count_key] - 1) + '. ' + text
             ids = []
-            for line in text.splitlines():
+            for line_number, line in enumerate(text.splitlines(), 1):
                 if line.strip():
-                    blocks.append({'text': line, 'location': location, 'images': ids, 'issues': []})
+                    blocks.append({'text': line, 'location': {**location, 'line': line_number},
+                                   'images': ids, 'issues': []})
             refs = p.findall('.//a:blip', NS) + p.findall('.//{urn:schemas-microsoft-com:vml}imagedata')
             for blip in refs:
                 rid = blip.attrib.get('{' + NS['r'] + '}embed') or blip.attrib.get('{' + NS['r'] + '}id')
@@ -295,8 +316,8 @@ def blank_question(number, text, location, images=None, issues=None):
 def finalize(questions):
     seen = Counter(q['stem'].strip() for q in questions)
     for q in questions:
-        if not q['answer']:
-            inline = re.findall(r'[（(]\s*([A-H](?:[\s,，、]*[A-H])*)\s*[）)]', q['stem'])
+        if not q['answer'] and not (q.get('group') or q.get('blanks')):
+            inline = INLINE_CHOICE.findall(q['stem'])
             if len(inline) == 1:
                 q['answer'] = inline[0]
                 q['issues'].append('题内填写的答案需核对')
@@ -315,7 +336,8 @@ def finalize(questions):
                 q['issues'].append('答案与选项匹配待核对')
             if q['type'] == 'short_answer':
                 q['type'] = 'multi_choice' if len(answer) > 1 else 'single_choice'
-        elif q['type'] in ('single_choice', 'multi_choice'):
+        if q['type'] in ('single_choice', 'multi_choice') and (
+                len(letters) < 2 or any(not o['text'] for o in q['options'])):
             q['issues'].append('选项缺失')
         if seen[q['stem'].strip()] > 1:
             q['issues'].append('疑似重复')
@@ -484,39 +506,218 @@ def unnumbered_questions(blocks):
     return finalize(questions), loose
 
 
-def text_questions(blocks):
+def word_options(value, existing, allow_brackets=True):
+    markers = []
+    expected = ord(existing[-1]['label']) + 1 if existing else ord('A')
+    for match in WORD_OPTION.finditer(value):
+        label = next(label for label in match.groups() if label)
+        start = match.start()
+        if match[2] and not allow_brackets:
+            continue
+        if match[3] and ((start and not value[start-2:start].isspace()) or ord(label) != expected):
+            continue
+        if start and value[:start].rstrip().endswith(('(', '（')):
+            continue
+        if start and not value[start - 1].isspace():
+            # Recover a glued marker only inside an established option sequence.
+            if not markers or ord(label) != expected or match[3]:
+                continue
+        markers.append((match, label))
+        expected = ord(label) + 1
+    if allow_brackets and (not markers or markers[0][0].start() > 0):
+        bare = list(BARE_WORD_OPTION.finditer(value))
+        expected_labels = [chr(expected + i) for i in range(len(bare))]
+        if len(bare) >= 2 and bare[0].start() == 0 and [m[1] for m in bare] == expected_labels:
+            markers = [(m, m[1]) for m in bare]
+    options = []
+    for index, (match, label) in enumerate(markers):
+        stop = markers[index + 1][0].start() if index + 1 < len(markers) else len(value)
+        options.append({'label': label, 'text': value[match.end():stop].strip()})
+    return value[:markers[0][0].start()].strip() if markers else value, options
+
+
+def add_evidence(question, block):
+    question['sources'].append(block['location'])
+    question['images'].extend(x for x in block.get('images', []) if x not in question['images'])
+    question['issues'].extend(block.get('issues', []))
+
+
+def finish_word_group(material, children, expected, warnings):
+    missing = [number for number in expected if number not in children]
+    if missing:
+        warning = '组合题 ' + material['number'] + ' 缺少子题 ' + '、'.join(missing)
+        warnings.append(warning)
+        material['issues'].append(warning)
+    stem = material['stem']
+    numbered = {}
+    for match in NUMBERED_BLANK.finditer(stem):
+        number = str(int(match[1] or match[3]))
+        numbered.setdefault(number, []).append((match[2] or match[4] or '', match.span()))
+    ordered = list(children)
+    inline = list(UNDERSCORED_CHOICE.finditer(stem)) if not numbered else []
+    order_matches = (not numbered and ordered == [str(i) for i in range(1, len(ordered) + 1)]
+                     and len(inline) == len(ordered))
+    blank_spans = [span for number, slots in numbered.items() if number in children for _, span in slots]
+    if order_matches:
+        blank_spans = [match.span() for match in inline]
+    blank_spans.sort()
+    for index, (number, child) in enumerate(children.items()):
+        child['group'] = {'number': material['number'], 'sub_number': number, 'stem': stem}
+        slots = numbered.get(number, [])
+        if order_matches:
+            slots = [(inline[index][1], inline[index].span())]
+        if material['options'] and child['options']:
+            child['issues'].append('共用选项归属待核对')
+        if not child['options'] and material['options']:
+            child['options'] = list(material['options'])
+        if len(slots) == 1 and slots[0][0]:
+            if not child['answer']:
+                child['answer'] = slots[0][0]
+                child['issues'].append('题内填写的答案需核对')
+            elif child['answer'] != slots[0][0]:
+                child['issues'].append('多个答案片段待核对')
+        elif not child['answer']:
+            own_answers = INLINE_CHOICE.findall(child['stem'])
+            if len(own_answers) == 1:
+                child['answer'] = own_answers[0]
+                child['issues'].append('题内填写的答案需核对')
+            elif len(own_answers) > 1:
+                child['issues'].append('多处题内答案待核对')
+        if len(slots) > 1 or (not slots and (not child['stem'].strip() or numbered)):
+            child['issues'].append('组合题子题关系需核对')
+        child['sources'] = list(material['sources']) + child['sources']
+        child['images'] = list(dict.fromkeys(material['images'] + child['images']))
+        child['issues'].extend(material['issues'])
+        # Mask shared blanks in the practice stem. Original values remain in the group evidence.
+        target = slots[0][1] if len(slots) == 1 else None
+        view, offset = [], 0
+        for start, end in blank_spans:
+            view.append(stem[offset:start])
+            view.append('（待答）' if (start, end) == target else '（　）')
+            offset = end
+        view.append(stem[offset:])
+        display = ''.join(view)
+        child['stem'] = '\n'.join(part for part in (display, '（子题 ' + number + '）', child['stem']) if part)
+
+
+def word_blanks(question):
+    if question.get('group') or question['answer']:
+        return
+    pattern = INLINE_CHOICE if question['options'] else UNDERSCORED_CHOICE
+    matches = list(pattern.finditer(question['stem']))
+    if len(matches) < 2:
+        return
+    if question['options']:
+        labels = {option['label'] for option in question['options']}
+        if any(not set(re.sub(r'[\s,，、]', '', m[1])) <= labels for m in matches):
+            return
+    question['blanks'] = [{'number': index, 'answer': match[1]}
+                          for index, match in enumerate(matches, 1)]
+    question['answer'] = '；'.join(match[1] for match in matches)
+    labels = iter(range(1, len(matches) + 1))
+    question['stem'] = pattern.sub(lambda _: '（空 ' + str(next(labels)) + '）', question['stem'])
+    question['type'] = 'fill_blank'
+    question['issues'].append('逐空提取的题内答案需核对')
+
+
+def text_questions(blocks, *, word=False, warnings=None):
     questions, loose, current = [], [], None
     section = ''
     answer_section = False
     centralized = []
     shared = None
+    children, expected = {}, []
+    skipping_duplicate = False
+    warnings = [] if warnings is None else warnings
+
+    def close_group():
+        nonlocal shared, children, expected, skipping_duplicate
+        if word and shared is not None:
+            finish_word_group(shared, children, expected, warnings)
+            if not children and (shared['stem'] or shared['options']):
+                shared['issues'].append('组合题子题关系需核对')
+                questions.append(shared)
+        shared, children, expected = None, {}, []
+        skipping_duplicate = False
+
     for block in blocks:
         # OCR engines can put question and option fragments in separate blocks.
         text = block['text'].strip()
         if not text:
             continue
         if re.fullmatch(r'(?:参考答案|答案汇总|试题答案|参考答案及解析)\s*[:：]?', text):
+            close_group()
             answer_section = True
             continue
         if answer_section:
             centralized.append(block)
             continue
-        range_header = re.match(r'^(\d+)\s*[-—~～]\s*(\d+)\s*[、.．:：]?\s*$', text)
+        range_header = (WORD_RANGE.fullmatch(text.strip('（()）')) if word else re.match(r'^(\d+)\s*[-—~～]\s*(\d+)\s*[、.．:：]?\s*$', text))
         if range_header:
-            shared = blank_question(range_header[1]+'-'+range_header[2], '', block['location'], block.get('images'), ['组合题子题关系需核对'])
-            current = None
-            continue
+            first, last = int(range_header[1]), int(range_header[2])
+            if not word or 0 < last - first < MAX_QUESTIONS:
+                close_group()
+                shared = blank_question(range_header[1]+'-'+range_header[2], '', block['location'],
+                                        block.get('images'), block.get('issues') if word else ['组合题子题关系需核对'])
+                shared['chapter'] = section
+                if word:
+                    expected = [str(number) for number in range(first, last + 1)]
+                current = None
+                continue
         if re.match(r'^[一二三四五六七八九十]+[、.．]', text) or re.fullmatch(r'(?:单项选择题|多项选择题|单选题|多选题|判断题|填空题|简答题)\s*[:：]?', text):
             section = text
             current = None
-            shared = None
+            close_group()
             loose.append(block)
             continue
         match = QSTART.match(text)
-        sub = re.match(r'^\s*[（(](\d{1,5})[）)]\s*(.*)$', text)
-        if not sub and match and OPT.match(match[2]):
+        sub = SUBQUESTION.match(text)
+        shared_options_header = re.fullmatch(r'(?:共用|共享)选项(?:\s*[:：]\s*(.*))?', text) if word else None
+        if shared_options_header and shared is not None and current is None:
+            if not shared_options_header[1]:
+                add_evidence(shared, block)
+                continue
+            text = shared_options_header[1]
+        if word and match and expected and str(int(match[1])) in expected:
             sub = match
-        if sub and (shared is not None or current is not None):
+        if (word and not sub and match and current is not None and not expected
+                and re.match(r'^\d{1,5}\s*[)）]', text) and WORD_OPTION.match(match[2])):
+            # A local numbered option row needs evidence of a matching blank in its parent.
+            material = shared if shared is not None else current
+            if any(m[2] or m[4] for m in NUMBERED_BLANK.finditer(material['stem'])):
+                sub = match
+        if word and sub and expected and str(int(sub[1])) not in expected:
+            if not match:
+                loose.append(block)
+                shared['issues'].append('组合题子题编号超出范围待核对')
+                continue
+            sub = None
+        if skipping_duplicate and not (sub or match):
+            loose.append(block)
+            continue
+        if word and sub and (shared is not None or current is not None):
+            skipping_duplicate = False
+            if shared is None:
+                shared = current
+                questions.pop()
+            number = str(int(sub[1]))
+            if number in children:
+                loose.append(block)
+                children[number]['issues'].append('组合题子题编号重复待核对')
+                current = None
+                skipping_duplicate = True
+                continue
+            question_number = number if expected else shared['number'] + '.' + number
+            current = blank_question(question_number, sub[2], block['location'],
+                                     block.get('images'), block.get('issues'))
+            current['chapter'] = shared['chapter']
+            current['stem'], current['options'] = word_options(sub[2], [], allow_brackets=False)
+            children[number] = current
+            questions.append(current)
+            continue
+        if not word and not sub and match and OPT.match(match[2]):
+            sub = match
+        if not word and sub and (shared is not None or current is not None):
             if shared is None:
                 shared = current
                 if shared in questions:
@@ -525,37 +726,42 @@ def text_questions(blocks):
             current = blank_question(shared['number']+'.'+number, shared['stem']+'\n（子题 '+number+'）', block['location'], shared['images'], shared['issues']+['组合题子题关系需核对'])
             current['chapter'] = shared['chapter']
             current['sources'] = shared['sources'] + [block['location']]
-            for n, opt in enumerate(list(OPT.finditer(value))):
-                following = list(OPT.finditer(value))
+            following = list(OPT.finditer(value))
+            for n, opt in enumerate(following):
                 end = following[n+1].start() if n+1<len(following) else len(value)
                 current['options'].append({'label':opt[1] or opt[2], 'text':value[opt.end():end].strip()})
             questions.append(current)
             continue
         if shared is not None and current is None and not match:
-            shared['stem'] += ('\n' if shared['stem'] else '') + text
-            shared['sources'].append(block['location'])
+            add_evidence(shared, block)
+            prefix, shared_options = word_options(text, shared['options']) if word else (text, [])
+            if shared_options and not prefix:
+                shared['options'].extend(shared_options)
+            elif word and shared['options']:
+                shared['options'][-1]['text'] += '\n' + text
+                shared['issues'].append('共用选项续行归属待核对')
+            else:
+                shared['stem'] += ('\n' if shared['stem'] else '') + text
             continue
         if match:
-            shared = None
+            close_group()
             current = blank_question(match[1], match[2], block['location'], block.get('images'), block.get('issues'))
-            inline = re.findall(r'[（(]\s*([A-H](?:[\s,，、]*[A-H])*)\s*[）)]', match[2])
+            inline = INLINE_CHOICE.findall(match[2]) if not word else []
             if len(inline) == 1:
                 current['answer'] = inline[0]
                 current['issues'].append('题内填写的答案需核对')
             elif len(inline) > 1:
                 current['issues'].append('多处题内答案待核对')
             current['chapter'] = section
-            for kind, word in [('single_choice', '单选'), ('single_choice', '单项选择'), ('multi_choice', '多选'), ('multi_choice', '多项选择'), ('true_false', '判断'), ('fill_blank', '填空')]:
-                if word in section:
+            for kind, heading in [('single_choice', '单选'), ('single_choice', '单项选择'), ('multi_choice', '多选'), ('multi_choice', '多项选择'), ('true_false', '判断'), ('fill_blank', '填空')]:
+                if heading in section:
                     current['type'] = kind
             questions.append(current)
         elif current is None:
             loose.append(block)
             continue
         else:
-            current['sources'].append(block['location'])
-            current['images'].extend(x for x in block.get('images', []) if x not in current['images'])
-            current['issues'].extend(block.get('issues', []))
+            add_evidence(current, block)
             ans, explanation = ANSWER.match(text), ANALYSIS.match(text)
             if ans:
                 if current['answer']:
@@ -566,6 +772,28 @@ def text_questions(blocks):
                 current['analysis'] += ('\n' if current['analysis'] else '') + explanation[1]
                 continue
         value = current['stem'] if match else text
+        if word:
+            prefix, options = word_options(value, current['options'], allow_brackets=not match)
+            if options:
+                if match:
+                    current['stem'] = prefix
+                elif prefix:
+                    current['issues'].append('选项前的原文归属待核对')
+                    current['stem'] += '\n' + prefix
+                current['options'].extend(options)
+            elif not match:
+                previous = current['sources'][-2]
+                location = block['location']
+                if current['options'] and 'table' not in location and (
+                        location.get('indent') or block['text'][:1].isspace()
+                        or (location.get('paragraph') and previous.get('paragraph') == location['paragraph'])):
+                    current['options'][-1]['text'] += '\n' + text
+                    current['issues'].append('跨行选项归属待核对')
+                else:
+                    if current['options']:
+                        current['issues'].append('选项后的原文归属待核对')
+                    current['stem'] += '\n' + text
+            continue
         options = [m for m in OPT.finditer(value) if not value[:m.start()].rstrip().endswith(('(', '（'))]
         if options:
             if match:
@@ -577,13 +805,17 @@ def text_questions(blocks):
             if current['options']:
                 current['issues'].append('选项后的原文归属待核对')
             current['stem'] += '\n' + text
+    close_group()
     by_number = {}
     for q in questions:
         by_number.setdefault(q['number'], []).append(q)
     for b in centralized:
-        m = QSTART.match(b['text'].strip())
-        if m and len(by_number.get(m[1], [])) == 1:
-            q = by_number[m[1]][0]
+        text = b['text'].strip()
+        compound = re.fullmatch(r'(\d{1,5}\.\d{1,5})\s*[、.．:：)）]\s*(.*)', text) if word else None
+        m = compound or QSTART.match(text)
+        key = m[1] if m else ''
+        if m and len(by_number.get(key, [])) == 1:
+            q = by_number[key][0]
             ans = ANSWER.sub(r'\1', m[2]).strip()
             if q['answer'] or not ans:
                 q['issues'].append('集中答案匹配待核对')
@@ -594,8 +826,11 @@ def text_questions(blocks):
                 q['issues'].extend(b.get('issues', []))
         else:
             loose.append(b)
-            for q in by_number.get(m[1] if m else '', []):
+            for q in by_number.get(key, []):
                 q['issues'].append('集中答案匹配不确定')
+    if word:
+        for q in questions:
+            word_blanks(q)
     return finalize(questions), loose
 
 
@@ -650,7 +885,7 @@ def parse(path, mapping=None):
             if any(re.fullmatch(r'[\[【](单选题|多选题|判断题)[\]】]', b['text'].strip()) for b in text_blocks) and not any(QSTART.match(b['text'].strip()) for b in text_blocks):
                 questions, loose = unnumbered_questions(text_blocks)
             else:
-                questions, loose = text_questions(text_blocks)
+                questions, loose = text_questions(text_blocks, word=suffix != '.pdf', warnings=warnings)
             loose.extend(image_evidence)
             previews = []
         if len(blocks) > MAX_BLOCKS:
@@ -660,9 +895,10 @@ def parse(path, mapping=None):
         if loose:
             warnings.append('存在未归属内容，请在原文中核对')
         for q in questions:
-            q['issues'].extend(warnings)
+            if suffix not in ('.doc', '.docx'):
+                q['issues'].extend(warnings)
             q['issues'] = list(dict.fromkeys(q['issues']))
-            if warnings:
+            if q['issues']:
                 q['can_grade'] = False
         return {'questions': questions, 'blocks': blocks, 'unassigned': loose,
                 'images': images, 'warnings': warnings, 'mapping_preview': previews}

@@ -80,6 +80,27 @@ def run():
                 assert upload('original.csv',source,a,rid)[1]['bank_id']==bank
             assert len(call('banks',token=a)[1])==1
             checks.append('HTTP upload, private questions/assets, originals, missing answer, idempotent commit')
+            from docx import Document
+            word = Document()
+            word.add_paragraph('1、第一空（B），第二空（A）。')
+            word.add_paragraph('A. 甲 B. 乙')
+            word.add_paragraph('2–3题共用选项')
+            word.add_paragraph('A. 丙 B. 丁')
+            word.add_paragraph('（2）第一问（A）')
+            word.add_paragraph('（3）第二问（B）')
+            content = io.BytesIO()
+            word.save(content)
+            status, word_job = upload('groups.docx', content.getvalue(), a)
+            assert status == 200
+            imported = wait_job(word_job['id'], a)
+            assert imported['status'] == 'partial', imported
+            items = call(f'banks/{imported["bank_id"]}/questions', token=a)[1]['items']
+            assert [(q['number'], q['answer']) for q in items] == [('1', 'B；A'), ('2', 'A'), ('3', 'B')]
+            assert items[0]['blanks'] == [{'number': 1, 'answer': 'B'}, {'number': 2, 'answer': 'A'}]
+            assert items[1]['group']['number'] == '2-3'
+            assert items[1]['options'] == items[2]['options']
+            assert all(not q['can_grade'] and q['sources'][0]['paragraph'] for q in items)
+            checks.append('Word grouped questions, shared options, ordered blanks and source persistence')
             # Mapping is explicit and private; no invalid/stale mapping can write a bank.
             mapping=upload('map.csv','foo,bar\n待映射原题,已有答案\n'.encode(),a)[1]
             mapped=wait_job(mapping['id'],a);assert mapped['status']=='mapping'

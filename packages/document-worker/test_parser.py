@@ -147,6 +147,96 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([[o['label'] for o in q['options']] for q in qs],[['A','B'],['A','B']])
         self.assertEqual([q['answer'] for q in qs],['A','B'])
 
+    def test_word_numbered_group_keeps_each_answers_and_option_boundaries(self):
+        from docx import Document
+        document = Document()
+        document.add_paragraph('20–23题')
+        document.add_paragraph('甲（20B），乙（21A），丙（22A）。')
+        document.add_paragraph('（20）A.甲B.乙\tC.丙\nD.丁')
+        document.add_paragraph('（21）A.甲 B.乙')
+        document.add_paragraph('（22）A.甲 B.乙')
+        document.add_paragraph('24、下一题')
+        document.add_paragraph('A) 甲\tB ) 乙')
+        document.add_paragraph('答案：A')
+        path = self.root / 'group.docx'
+        document.save(path)
+
+        result = parse(path)
+        first, second, third, following = result['questions']
+        self.assertEqual([q['number'] for q in result['questions']], ['20', '21', '22', '24'])
+        self.assertEqual([q['answer'] for q in result['questions']], ['B', 'A', 'A', 'A'])
+        self.assertEqual(first['group']['stem'], '甲（20B），乙（21A），丙（22A）。')
+        self.assertEqual(first['options'], [{'label': label, 'text': value}
+                                             for label, value in zip('ABCD', '甲乙丙丁')])
+        self.assertNotIn('21A', first['stem'])
+        self.assertIn('甲（待答）', first['stem'])
+        self.assertIn('乙（待答）', second['stem'])
+        self.assertIn({'kind': 'word', 'paragraph': 3, 'line': 2}, first['sources'])
+        self.assertIn('组合题 20-23 缺少子题 23', result['warnings'])
+        self.assertFalse(third['can_grade'])
+        self.assertTrue(following['can_grade'])
+        self.assertEqual(following['options'][1]['text'], '乙')
+
+    def test_word_shared_options_use_unique_centralized_answers(self):
+        qs, loose = text_questions([
+            block('3～4题共用选项'), block('共用选项： A.甲 B.乙'),
+            block('3. 子题第一问'), block('（4）子题第二问'),
+            block('参考答案'), block('3. B'), block('4. A')
+        ], word=True)
+        self.assertEqual(loose, [])
+        self.assertEqual([q['answer'] for q in qs], ['B', 'A'])
+        self.assertEqual(qs[0]['options'], qs[1]['options'])
+        self.assertIn('子题第一问', qs[0]['stem'])
+        self.assertTrue(all(q['can_grade'] for q in qs))
+
+    def test_word_ordered_blanks_keep_separate_answers_and_shared_options(self):
+        qs, _ = text_questions([
+            block('16、第一空（B），第二空（C），第三空（A）。'),
+            block('A) 甲 B) 乙 C) 丙')
+        ], word=True)
+        question = qs[0]
+        self.assertEqual(question['type'], 'fill_blank')
+        self.assertEqual(question['answer'], 'B；C；A')
+        self.assertEqual(question['blanks'], [{'number': 1, 'answer': 'B'},
+                                              {'number': 2, 'answer': 'C'},
+                                              {'number': 3, 'answer': 'A'}])
+        self.assertIn('第二空（空 2）', question['stem'])
+        self.assertFalse(question['can_grade'])
+
+    def test_word_local_subquestions_preserve_ambiguous_and_duplicate_answers(self):
+        qs, loose = text_questions([
+            block('6、材料__(1)B__ 和__(3)A__。'),
+            block('1)A.甲 B.乙'), block('2)A.甲 B.乙'),
+            block('（2）重复'), block('B.重复题选项'),
+            block('7、下一道普通题'), block('A.USB.接口  B.乙')
+        ], word=True)
+        self.assertEqual([q['number'] for q in qs], ['6.1', '6.2', '7'])
+        self.assertEqual([q['answer'] for q in qs], ['B', '', ''])
+        self.assertEqual([b['text'] for b in loose], ['（2）重复', 'B.重复题选项'])
+        self.assertIn('组合题子题关系需核对', qs[1]['issues'])
+        self.assertEqual(qs[2]['options'][0]['text'], 'USB.接口')
+
+    def test_word_table_and_indented_option_follow_document_order(self):
+        from docx import Document
+        from docx.shared import Inches
+        document = Document()
+        document.add_paragraph('1、表格中的选项（B）')
+        table = document.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = 'A. 第一项'
+        table.cell(0, 1).text = 'B. 第二项'
+        document.add_paragraph('2、题目')
+        document.add_paragraph('A. 第一行')
+        document.add_paragraph('续行').paragraph_format.left_indent = Inches(.5)
+        document.add_paragraph('B. 末项')
+        path = self.root / 'table.docx'
+        document.save(path)
+
+        first, second = parse(path)['questions']
+        self.assertEqual(first['answer'], 'B')
+        self.assertEqual([source['cell'] for source in first['sources'] if 'cell' in source], [1, 2])
+        self.assertEqual(second['options'][0]['text'], '第一行\n续行')
+        self.assertIn('跨行选项归属待核对', second['issues'])
+
     def test_plain_section_headings_do_not_guess_true_false_answers(self):
         qs,_=text_questions([block('单项选择题'),block('1、原题'),block('A、甲 B、乙'),block('判断题'),block('1、陈述（ ）')])
         self.assertEqual([q['type'] for q in qs],['single_choice','true_false'])
