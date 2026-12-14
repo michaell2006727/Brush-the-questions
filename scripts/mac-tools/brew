@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Dependency installation is explicit. Do not fetch Homebrew update metadata
+# during Tauri's optional outdated-package probe on each iOS build.
+if [ "${1:-}" = outdated ]; then
+    printf '%s\n' '{"formulae":[],"casks":[]}'
+    exit 0
+fi
+exec /opt/homebrew/bin/brew "$@"

@@ -11,6 +11,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&data_dir)?;
     let store =
         brush_server::auth::AuthStore::open(std::path::Path::new(&data_dir).join("auth.sqlite"))?;
+    brush_server::document::start(store.clone());
     println!("Brush server listening on {}", listener.local_addr()?);
     axum::serve(
         listener,

@@ -10,6 +10,7 @@ const destination = new URL('../build/client-public/preview/', import.meta.url)
 const expected = resolve(dirname(fileURLToPath(import.meta.url)), '../build/client-public')
 if (resolve(fileURLToPath(publicRoot)) !== expected) throw new Error('Unexpected output path')
 await rm(expected, { recursive: true, force: true })
+await cp(new URL('../apps/android/brand/', import.meta.url), new URL('brand/', publicRoot), { recursive: true })
 if (!process.argv.includes('--without-preview')) {
   await mkdir(destination, { recursive: true })
   await cp(source, destination, { recursive: true })

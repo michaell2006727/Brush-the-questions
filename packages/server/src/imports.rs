@@ -25,6 +25,20 @@ fn verify_document(filename: &str, bytes: &[u8]) -> Result<(), AuthError> {
             Ok(())
         };
     }
+    if name.ends_with(".csv") {
+        return if bytes.contains(&0) {
+            Err(AuthError::InvalidImport)
+        } else {
+            Ok(())
+        };
+    }
+    if name.ends_with(".doc") || name.ends_with(".xls") {
+        return if bytes.starts_with(&ENCRYPTED_OFFICE) {
+            Ok(())
+        } else {
+            Err(AuthError::InvalidImport)
+        };
+    }
     let main_part = if name.ends_with(".docx") {
         "word/document.xml"
     } else if name.ends_with(".xlsx") {
@@ -79,6 +93,10 @@ pub(crate) struct ImportJob {
     filename: String,
     mode: String,
     status: String,
+    bank_id: Option<String>,
+    error: String,
+    question_count: i64,
+    issue_count: i64,
 }
 
 fn job(row: &Row<'_>) -> rusqlite::Result<ImportJob> {
@@ -87,6 +105,10 @@ fn job(row: &Row<'_>) -> rusqlite::Result<ImportJob> {
         filename: row.get(1)?,
         mode: row.get(2)?,
         status: row.get(3)?,
+        bank_id: row.get(4)?,
+        error: row.get(5)?,
+        question_count: row.get(6)?,
+        issue_count: row.get(7)?,
     })
 }
 
@@ -121,6 +143,7 @@ pub(crate) async fn upload(
             return Err(AuthError::Invalid);
         }
         verify_document(&input.filename, &bytes)?;
+        if input.mode == "agent" { return Err(AuthError::UnsupportedMode); }
         let mut db = store.db.lock().map_err(|_| AuthError::Internal)?;
         let transaction = db.transaction().map_err(|_| AuthError::Internal)?;
         let owner = account.id();
@@ -130,8 +153,9 @@ pub(crate) async fn upload(
              ON CONFLICT(owner_id,request_id) DO NOTHING",
             params![random_id(16), owner, input.request_id, input.filename, input.mode, bytes],
         ).map_err(|_| AuthError::Internal)?;
+        transaction.execute("INSERT INTO import_processing(job_id,state) SELECT id,'queued' FROM import_jobs WHERE owner_id=?1 AND request_id=?2 AND hidden=0 ON CONFLICT(job_id) DO NOTHING",params![owner,input.request_id]).map_err(|_|AuthError::Internal)?;
         let saved = transaction.query_row(
-            "SELECT id,filename,mode,status FROM import_jobs
+            "SELECT id,filename,mode,COALESCE((SELECT state FROM import_processing WHERE job_id=import_jobs.id),status),(SELECT bank_id FROM import_processing WHERE job_id=import_jobs.id),COALESCE((SELECT error FROM import_processing WHERE job_id=import_jobs.id),''),COALESCE((SELECT question_count FROM import_processing WHERE job_id=import_jobs.id),0),COALESCE((SELECT issue_count FROM import_processing WHERE job_id=import_jobs.id),0) FROM import_jobs
              WHERE owner_id=?1 AND request_id=?2 AND filename=?3 AND mode=?4 AND content=?5 AND hidden=0",
             params![owner, input.request_id, input.filename, input.mode, bytes],
             job,
@@ -148,7 +172,7 @@ pub(crate) async fn list(
     tokio::task::spawn_blocking(move || {
         let db = store.db.lock().map_err(|_| AuthError::Internal)?;
         let mut query = db.prepare(
-            "SELECT id,filename,mode,status FROM import_jobs WHERE owner_id=?1 AND hidden=0 ORDER BY created_at DESC,id LIMIT 100",
+            "SELECT id,filename,mode,COALESCE((SELECT state FROM import_processing WHERE job_id=import_jobs.id),status),(SELECT bank_id FROM import_processing WHERE job_id=import_jobs.id),COALESCE((SELECT error FROM import_processing WHERE job_id=import_jobs.id),''),COALESCE((SELECT question_count FROM import_processing WHERE job_id=import_jobs.id),0),COALESCE((SELECT issue_count FROM import_processing WHERE job_id=import_jobs.id),0) FROM import_jobs WHERE owner_id=?1 AND hidden=0 ORDER BY created_at DESC,id LIMIT 100",
         ).map_err(|_| AuthError::Internal)?;
         let rows = query.query_map([account.id()], job).map_err(|_| AuthError::Internal)?;
         Ok(Json(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|_| AuthError::Internal)?))
@@ -201,18 +225,14 @@ async fn transition(
     status: &'static str,
 ) -> Result<Json<ImportJob>, AuthError> {
     tokio::task::spawn_blocking(move || {
-        let db = store.db.lock().map_err(|_| AuthError::Internal)?;
-        db.query_row(
-            "UPDATE import_jobs SET status=?3 WHERE id=?1 AND owner_id=?2 AND hidden=0
-             RETURNING id,filename,mode,status",
-            params![id, account.id(), status],
-            job,
-        )
-        .optional()
-        .map_err(|_| AuthError::Internal)?
-        .map(Json)
-        .ok_or(AuthError::NotFound)
-    })
-    .await
-    .map_err(|_| AuthError::Internal)?
+        let mut db = store.db.lock().map_err(|_| AuthError::Internal)?;
+        let tx=db.transaction().map_err(|_| AuthError::Internal)?;
+        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM import_jobs WHERE id=?1 AND owner_id=?2 AND hidden=0)",params![id,account.id()],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
+        if !exists {return Err(AuthError::NotFound);}
+        tx.execute("UPDATE import_processing SET state=?2,generation=generation+1,error='' WHERE job_id=?1 AND state NOT IN ('completed','partial')",params![id,if status=="canceled" {"canceled"}else{"queued"}]).map_err(|_|AuthError::Internal)?;
+        tx.execute("UPDATE import_jobs SET status=?3 WHERE id=?1 AND owner_id=?2",params![id,account.id(),status]).map_err(|_|AuthError::Internal)?;
+        let updated=tx.query_row("SELECT id,filename,mode,COALESCE((SELECT state FROM import_processing WHERE job_id=import_jobs.id),status),(SELECT bank_id FROM import_processing WHERE job_id=import_jobs.id),COALESCE((SELECT error FROM import_processing WHERE job_id=import_jobs.id),''),COALESCE((SELECT question_count FROM import_processing WHERE job_id=import_jobs.id),0),COALESCE((SELECT issue_count FROM import_processing WHERE job_id=import_jobs.id),0) FROM import_jobs WHERE id=?1",[id],job).map_err(|_|AuthError::Internal)?;
+        tx.commit().map_err(|_|AuthError::Internal)?;
+        Ok(Json(updated))
+    }).await.map_err(|_|AuthError::Internal)?
 }

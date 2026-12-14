@@ -67,7 +67,7 @@ class CredentialStorePlugin(private val activity: Activity) : Plugin(activity) {
                     ?: throw IllegalArgumentException()
                 val maxBytes = 10 * 1024 * 1024
                 val extension = filename.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
-                if (extension !in setOf("pdf", "docx", "xlsx")) {
+                if (extension !in setOf("pdf", "doc", "docx", "csv", "xls", "xlsx")) {
                     invoke.resolve(JSObject().put("filename", filename).put("size", 0))
                     return@Thread
                 }

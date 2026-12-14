@@ -16,6 +16,7 @@ sha2 = "0.10"
 base64 = "0.22"
 lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+tempfile = "3"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

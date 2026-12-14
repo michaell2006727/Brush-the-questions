@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Tauri's dependency probe checks for updates on every init. Keep builds on
+# installed, verified versions instead of blocking on RubyGems update notices.
+if [ "${1:-}" = outdated ]; then exit 0; fi
+exec /opt/homebrew/Library/Homebrew/vendor/portable-ruby/current/bin/gem "$@"

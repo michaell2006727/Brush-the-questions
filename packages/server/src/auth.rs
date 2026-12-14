@@ -102,6 +102,7 @@ pub struct Registration {
 pub enum AuthError {
     Invalid,
     InvalidImport,
+    UnsupportedMode,
     EncryptedImport,
     Credentials,
     Duplicate,
@@ -115,6 +116,7 @@ impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         let (status, code) = match self {
             Self::Invalid => (StatusCode::BAD_REQUEST, "INVALID_INPUT"),
+            Self::UnsupportedMode => (StatusCode::CONFLICT, "AI_NOT_AVAILABLE"),
             Self::InvalidImport => (StatusCode::UNPROCESSABLE_ENTITY, "INVALID_IMPORT_FILE"),
             Self::EncryptedImport => (StatusCode::UNPROCESSABLE_ENTITY, "ENCRYPTED_IMPORT_FILE"),
             Self::Credentials => (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"),
@@ -167,8 +169,16 @@ fn verify(password: &str, hash: &str) -> bool {
 
 impl AuthStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
+        let path = path.as_ref();
+        let db = Connection::open(path)?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if (1..5).contains(&version) {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+            let backup = path.with_extension(format!("pre-v5-{stamp}.sqlite"));
+            db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
+        }
         Self::with_clock(
-            Connection::open(path)?,
+            db,
             Arc::new(|| {
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -185,7 +195,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 4 {
+        if version > 5 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -244,6 +254,16 @@ impl AuthStore {
             |r| r.get::<_, u32>(0),
         )?;
         db.prepare("SELECT hidden FROM import_jobs LIMIT 0")?;
+        if version < 5 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/005_document_processing.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=5",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =
             password_hash(&random_id(32)).map_err(|_| "Password hasher unavailable")?;

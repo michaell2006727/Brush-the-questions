@@ -1,0 +1,10 @@
+{
+  "productName": "快刷",
+  "bundle": {
+    "icon": ["../brand/icon-source.png"],
+    "iOS": {
+      "minimumSystemVersion": "15.0",
+      "infoPlist": "Info.ios.plist"
+    }
+  }
+}

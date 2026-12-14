@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["packages/model", "packages/server", "apps/android/src-tauri"]
+members = ["packages/model", "packages/server", "packages/ios-native", "apps/android/src-tauri"]
 default-members = ["packages/model", "packages/server"]
 exclude = ["apps/android-preview/src-tauri"]
 
@@ -12,6 +12,9 @@ license = "Apache-2.0"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[patch.crates-io]
+wry = { path = "packages/vendor/wry" }
 
 [profile.release]
 opt-level = "z"

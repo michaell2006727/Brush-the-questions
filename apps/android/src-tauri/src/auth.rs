@@ -79,6 +79,7 @@ impl AuthState {
                     code @ ("INVALID_INPUT"
                     | "INVALID_IMPORT_FILE"
                     | "ENCRYPTED_IMPORT_FILE"
+                    | "AI_NOT_AVAILABLE"
                     | "INVALID_CREDENTIALS"
                     | "ACCOUNT_EXISTS"
                     | "UNAUTHORIZED"
@@ -108,10 +109,10 @@ fn valid_endpoint(value: &str) -> Option<Url> {
     Some(url)
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub struct NativeCredentials(pub tauri::plugin::PluginHandle<tauri::Wry>);
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 async fn secure(
     app: &AppHandle,
     command: &str,
@@ -134,7 +135,7 @@ async fn secure(
 pub async fn auth_exit(app: AppHandle) -> Result<(), AuthError> {
     secure(&app, "finish", None).await.map(|_| ())
 }
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn secure(_: &AppHandle, _: &str, _: Option<String>) -> Result<Option<String>, AuthError> {
     // No plaintext fallback on desktop/unsupported platforms.
     Err(AuthError::new("SECURE_STORAGE"))
@@ -231,6 +232,41 @@ pub async fn library_list(state: tauri::State<'_, AuthState>) -> Result<Value, A
     private_request(&state, "api/v1/banks", None).await
 }
 
+#[tauri::command]
+pub async fn document_request(
+    state: tauri::State<'_, AuthState>,
+    kind: String,
+    id: String,
+    asset: Option<String>,
+    offset: Option<u32>,
+    fields: Option<Value>,
+) -> Result<Value, AuthError> {
+    let valid = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if !valid(&id) {
+        return Err(AuthError::new("INVALID_INPUT"));
+    }
+    let (route, body) = match kind.as_str() {
+        "questions" => (
+            format!("api/v1/banks/{id}/questions?offset={}", offset.unwrap_or(0)),
+            None,
+        ),
+        "bank_evidence" => (format!("api/v1/banks/{id}/evidence"), None),
+        "evidence" => (format!("api/v1/imports/{id}/evidence"), None),
+        "mapping" => (
+            format!("api/v1/imports/{id}/mapping"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
+        "asset" => {
+            let asset = asset
+                .filter(|s| valid(s))
+                .ok_or_else(|| AuthError::new("INVALID_INPUT"))?;
+            (format!("api/v1/banks/{id}/assets/{asset}"), None)
+        }
+        _ => return Err(AuthError::new("INVALID_INPUT")),
+    };
+    private_request(&state, &route, body).await
+}
+
 async fn private_request(
     state: &AuthState,
     path: &str,
@@ -246,14 +282,14 @@ async fn private_request(
 
 #[tauri::command]
 pub async fn import_pick(app: AppHandle) -> Result<Value, AuthError> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     return app
         .state::<NativeCredentials>()
         .0
         .run_mobile_plugin_async("pickImportDocument", json!({}))
         .await
         .map_err(|_| AuthError::new("UNAVAILABLE"));
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let _ = app;
         Err(AuthError::new("UNAVAILABLE"))

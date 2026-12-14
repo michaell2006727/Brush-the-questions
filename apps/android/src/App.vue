@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AccountView from './AccountView.vue'
 import ImportView from './ImportView.vue'
+import BankView from './BankView.vue'
+const selectedBank = ref<string | null>(null)
+function openBank(id:string) { selectedBank.value=id; page.value='题目' }
 import { auth, message, type AuthError, type BankSummary, type Session } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
@@ -109,18 +112,19 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
   <div class="shell" :data-page="page">
     <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
     <template v-else>
-      <header><button v-if="page === '导入题目'" class="import-back" type="button" aria-label="返回题库" @click="navigate('题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <header><button v-if="(page === '导入题目' || page === '题目')" class="import-back" type="button" aria-label="返回题库" @click="navigate('题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
       <main>
         <template v-if="page === '题库'">
           <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input v-model="bankQuery" type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
           <div class="count-strip"><b>我的题库<span v-if="signedIn && banks"> · {{ banks.length }} 个</span></b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
           <p v-if="signedIn && bankError" class="feedback" role="status">{{ bankError }}</p>
           <p v-else-if="signedIn && !banks" class="feedback" role="status">正在加载题库…</p>
-          <ul v-else-if="signedIn && visibleBanks?.length" aria-label="我的题库"><li v-for="bank in visibleBanks" :key="bank.id">{{ bank.title }}</li></ul>
+          <ul v-else-if="signedIn && visibleBanks?.length" aria-label="我的题库"><li v-for="bank in visibleBanks" :key="bank.id"><button class="bank-entry" type="button" @click="openBank(bank.id)">{{ bank.title }} <span>查看题目 ›</span></button></li></ul>
           <p v-else-if="signedIn && banks?.length" class="feedback" role="status">没有匹配的题库。</p>
           <section v-else class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </template>
-        <ImportView v-else-if="page === '导入题目' && session" :key="session.account.id" />
+        <ImportView v-else-if="page === '导入题目' && session" :key="session.account.id" @open-bank="openBank" />
+        <BankView v-else-if="page === '题目' && selectedBank && signedIn" :key="session!.account.id + selectedBank" :bank-id="selectedBank" />
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
         <section v-else-if="page === '我的'" class="empty"><h2>{{ session?.account.username }}</h2><p>已登录</p><button class="primary" type="button" :disabled="busy" @click="logout">{{ busy ? '请稍候…' : '退出登录' }}</button></section>
         <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
@@ -130,3 +134,5 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
     </template>
   </div>
 </template>
+
+<style scoped>.bank-entry{width:100%;padding:18px 14px;border:0;background:#fafbfc;border-radius:14px;text-align:left;min-height:56px;font:inherit;margin-bottom:10px;overflow-wrap:anywhere}.bank-entry span{display:block;font-size:12px;color:#737780;margin-top:5px}</style>

@@ -1,7 +1,7 @@
 // Minimal bootstrap adapted from Exameow src-tauri/src/lib.rs (17246a5).
 // All upstream invoke handlers, plugins, MCP, CLI and OTA hooks remain excluded.
 mod auth;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -18,6 +18,11 @@ pub fn run() {
                         )?;
                         _app.manage(auth::NativeCredentials(handle));
                     }
+                    #[cfg(target_os = "ios")]
+                    {
+                        let handle = tauri_plugin_brush_ios::register(_api)?;
+                        _app.manage(auth::NativeCredentials(handle));
+                    }
                     Ok(())
                 })
                 .build(),
@@ -27,6 +32,7 @@ pub fn run() {
             auth::auth_login,
             auth::auth_restore,
             auth::library_list,
+            auth::document_request,
             auth::import_jobs,
             auth::import_pick,
             auth::import_upload,

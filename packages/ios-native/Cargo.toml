@@ -1,0 +1,12 @@
+[package]
+name = "tauri-plugin-brush-ios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "tauri-plugin-brush-ios"
+
+[dependencies]
+tauri = "=2.11.5"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
