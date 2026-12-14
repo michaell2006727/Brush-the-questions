@@ -158,16 +158,31 @@ def document_blocks(path, out):
                     location['indent'] = left
             # Word often stores several questions in one paragraph, separated
             # by line breaks or tabs. Preserve their reading order and spacing.
-            pieces = []
+            pieces, red_pieces, marked_pieces = [], [], []
             for node in p.iter():
                 if node.tag == '{' + NS['w'] + '}t':
-                    pieces.append(node.text or '')
+                    value = node.text or ''
+                    pieces.append(value)
+                    run = parents.get(node)
+                    color = run.find('w:rPr/w:color', NS) if run is not None else None
+                    rgb = color.get('{' + NS['w'] + '}val', '').upper() if color is not None else ''
+                    blank = re.sub(r'\S', ' ', value)
+                    red_pieces.append(value if rgb in {'FF0000', 'C00000'} else blank)
+                    highlight = run.find('w:rPr/w:highlight', NS) if run is not None else None
+                    highlighted = highlight is not None and highlight.get('{' + NS['w'] + '}val') not in (None, 'none')
+                    chromatic = bool(re.fullmatch(r'[0-9A-F]{6}', rgb)) and len({rgb[i:i+2] for i in (0, 2, 4)}) > 1
+                    marked_pieces.append(value if highlighted or chromatic else blank)
                 elif node.tag in ('{' + NS['w'] + '}br', '{' + NS['w'] + '}cr'):
                     pieces.append('\n')
+                    red_pieces.append('\n')
+                    marked_pieces.append('\n')
                 elif node.tag == '{' + NS['w'] + '}tab':
                     pieces.append('\t')
+                    red_pieces.append('\t')
+                    marked_pieces.append('\t')
             text = ''.join(pieces)
             num = p.find('w:pPr/w:numPr/w:numId', NS)
+            generated = False
             if num is not None and numbering is not None:
                 key = num.attrib.get('{' + NS['w'] + '}val')
                 level_node = p.find('w:pPr/w:numPr/w:ilvl', NS)
@@ -183,14 +198,25 @@ def document_blocks(path, out):
                     count_key = (key, level)
                     counts[count_key] = counts.get(count_key, first - 1) + 1
                     if kind == 'decimal':
+                        generated = True
                         text = str(counts[count_key]) + '. ' + text
                     elif kind in ('upperLetter', 'lowerLetter') and counts[count_key] <= 26:
                         text = chr((65 if kind == 'upperLetter' else 97) + counts[count_key] - 1) + '. ' + text
             ids = []
+            style_node = p.find('w:pPr/w:pStyle', NS)
+            style = style_node.get('{' + NS['w'] + '}val', '') if style_node is not None else ''
+            red_lines = ''.join(red_pieces).splitlines()
+            marked_lines = ''.join(marked_pieces).splitlines()
             for line_number, line in enumerate(text.splitlines(), 1):
                 if line.strip():
                     blocks.append({'text': line, 'location': {**location, 'line': line_number},
                                    'images': ids, 'issues': []})
+                    if line_number <= len(red_lines) and red_lines[line_number - 1].strip():
+                        blocks[-1]['red_text'] = red_lines[line_number - 1].strip()
+                    if line_number <= len(marked_lines) and marked_lines[line_number - 1].strip():
+                        blocks[-1]['marked_text'] = marked_lines[line_number - 1].strip()
+                    if generated and line_number == 1:
+                        blocks[-1]['word_list_style'] = style
             refs = p.findall('.//a:blip', NS) + p.findall('.//{urn:schemas-microsoft-com:vml}imagedata')
             for blip in refs:
                 rid = blip.attrib.get('{' + NS['r'] + '}embed') or blip.attrib.get('{' + NS['r'] + '}id')
@@ -325,8 +351,17 @@ def blank_question(number, text, location, images=None, issues=None):
             'images': list(images or []), 'issues': list(issues or [])}
 
 
+def duplicate_question_key(question):
+    answer = question['answer'].strip()
+    if question['type'] == 'multi_choice':
+        answer = ''.join(sorted(set(re.sub(r'[\s,，、;；]', '', answer).upper())))
+    options = tuple((option['label'].strip(), option['text'].strip(),
+                     json.dumps(option.get('table'), sort_keys=True))
+                    for option in question['options'])
+    return question['type'], question['stem'].strip(), options, answer
+
+
 def finalize(questions):
-    seen = Counter(q['stem'].strip() for q in questions)
     for q in questions:
         if q['options'] and q['type'] != 'true_false':
             word_blanks(q)
@@ -364,7 +399,10 @@ def finalize(questions):
             q['issues'].append('选项缺失')
         if q['type'] == 'single_choice' and q['answer'] and len(answer) != 1:
             q['issues'].append('单选答案包含多个选项')
-        if seen[q['stem'].strip()] > 1:
+    keys = [duplicate_question_key(q) for q in questions]
+    seen = Counter(keys)
+    for q, key in zip(questions, keys):
+        if seen[key] > 1:
             q['issues'].append('疑似重复')
         q['issues'] = list(dict.fromkeys(q['issues']))
         informational = {'题内填写的答案需核对', '无题号拆分待核对', 'PDF 阅读顺序待核对',
@@ -723,6 +761,13 @@ def finish_word_group(material, children, expected, warnings):
 def word_blanks(question):
     if question.get('group') or question['answer']:
         return
+    if question['type'] == 'fill_blank' and not question['options']:
+        slots = list(re.finditer(r'_+([^_\n]+?)_+', question['stem']))
+        if slots and all(slot[1].strip() for slot in slots):
+            question['blanks'] = [{'number': i, 'answer': slot[1].strip()} for i, slot in enumerate(slots, 1)]
+            question['answer'] = '；'.join(slot['answer'] for slot in question['blanks'])
+            question['practice_stem'] = re.sub(r'_+([^_\n]+?)_+', '______', question['stem'])
+            return
     matches = (word_answer_slots(question) if question['options'] else
                list(UNDERSCORED_CHOICE.finditer(question['stem'])))
     if len(matches) == 1 and question['options']:
@@ -739,6 +784,31 @@ def word_blanks(question):
         question['practice_stem'] = ''.join(result) + question['stem'][offset:]
         question['type'] = 'fill_blank'
         question['issues'].append('逐空提取的题内答案需核对')
+
+
+WORD_ORDER_STEP = re.compile(r'^[（(]?(\d{1,2})(?:[）)]\s*[、.．]?|[、.．])\s*\D')
+WORD_ORDER_OPTION = re.compile(r'^A\s*[.．、:：)]\s*(?:[（(]\s*\d+\s*[）)]|\d+\s*[-→>])')
+WORD_TRUTH = re.compile(r'(?:[（(]\s*)?(正确|错误|对|错|√|×)(?:\s*[）)])?')
+
+
+def word_order_steps(blocks):
+    steps = set()
+    for end, block in enumerate(blocks):
+        if not WORD_ORDER_OPTION.match(block.get('text', '').strip()):
+            continue
+        start = end
+        while start and WORD_ORDER_STEP.match(blocks[start - 1].get('text', '').strip()):
+            line = blocks[start - 1]['text'].strip()
+            if WORD_ORDER_STEP.match(line)[1] == '1':
+                start -= 1
+                break
+            start -= 1
+        lines = [item['text'].strip() for item in blocks[start:end]]
+        numbers = [int(WORD_ORDER_STEP.match(line)[1]) for line in lines]
+        inline = len(lines) == 1 and re.search(r'(?:^|\s)2[、.．]', lines[0])
+        if numbers == list(range(1, len(lines) + 1)) and (len(lines) > 1 or inline):
+            steps.update(range(start, end))
+    return steps
 
 
 def text_questions(blocks, *, word=False, warnings=None):
@@ -784,6 +854,9 @@ def text_questions(blocks, *, word=False, warnings=None):
         questions.append(q)
 
     numbered_blocks = word_tables(blocks) if word else blocks
+    order_steps = word_order_steps(numbered_blocks) if word else set()
+    styled_word_lists = word and any(b.get('word_list_style') not in (None, '', 'Normal') for b in blocks)
+    project_context = []
     for index, block in enumerate(numbered_blocks):
         if word and 'table_blocks' in block:
             table_blocks = block['table_blocks']
@@ -845,6 +918,7 @@ def text_questions(blocks, *, word=False, warnings=None):
                 continue
         if re.match(r'^[一二三四五六七八九十]+[、.．]', text) or re.fullmatch(r'(?:单项选择题|多项选择题|单选题|多选题|判断题|填空题|简答题)\s*[:：]?', text):
             section = text
+            project_context = []
             current = None
             close_group()
             fill_heading = block if word and re.search(r'[、.．]\s*填表[：:]?$', text) else None
@@ -852,7 +926,39 @@ def text_questions(blocks, *, word=False, warnings=None):
             empty_options = []
             loose.append(block)
             continue
+        # In scored Word sections, Word's list metadata distinguishes prompt
+        # paragraphs from answer bullets that can each restart at 1.
+        if styled_word_lists and re.search(r'(?:简答题|项目分析题).*分', section):
+            if (block.get('word_list_style') not in (None, '', 'Normal')
+                    or ('项目分析题' in section and re.search(r'[（(]\d+\s*分[）)]', text))):
+                match = QSTART.match(text)
+                stem = match[2] if match else text
+                if project_context:
+                    stem = '\n'.join([item['text'].strip() for item in project_context] + [stem])
+                current = blank_question(len(questions) + 1, stem, block['location'], [], [])
+                current['chapter'] = section
+                for item in project_context:
+                    add_evidence(current, item)
+                questions.append(current)
+            elif current:
+                add_evidence(current, block)
+                current['answer'] += ('\n' if current['answer'] else '') + block['text'].rstrip()
+            elif '项目分析题' in section:
+                project_context.append(block)
+            else:
+                loose.append(block)
+            continue
+        if index in order_steps and current and not current['options']:
+            current['stem'] += '\n' + text
+            add_evidence(current, block)
+            continue
         match = QSTART.match(text)
+        if (word and match and current and not current['options']
+                and re.match(r'^\d{1,5}\s*[:：]', text)
+                and current['stem'].rstrip().endswith('描述')):
+            current['stem'] += ' ' + text
+            add_evidence(current, block)
+            continue
         if word and not match and current and current['number'].isdigit() and current['options']:
             # A question label can touch a date or another number in Word.
             # Require sequential numbering and a fresh A option to distinguish it from a decimal.
@@ -964,6 +1070,12 @@ def text_questions(blocks, *, word=False, warnings=None):
             ans, explanation = ANSWER.match(text), ANALYSIS.match(text)
             if word and not ans and current['type'] == 'short_answer' and not current['options']:
                 ans = WORD_SHORT_ANSWER.match(text)
+            if word and not ans and current['type'] == 'true_false':
+                ans = WORD_TRUTH.fullmatch(text)
+            if word and not ans and current['options'] and not current['answer']:
+                letters = re.fullmatch(r'([A-Z](?:[ \t,，、;；]+[A-Z])*)', text.upper())
+                if letters and set(re.findall(r'[A-Z]', letters[1])) <= {o['label'] for o in current['options']}:
+                    ans = letters
             if ans:
                 if current['answer']:
                     current['issues'].append('多个答案片段待核对')
@@ -980,6 +1092,11 @@ def text_questions(blocks, *, word=False, warnings=None):
         value = current['stem'] if match else text
         if word:
             prefix, options = word_options(value, current['options'], allow_brackets=not match)
+            if (not match and not prefix and len(options) > 1 and not current['options']
+                    and index + 1 < len(numbered_blocks)
+                    and re.match(r'^A[.．、]', numbered_blocks[index + 1].get('text', '').strip())):
+                current['stem'] += '\n' + text
+                continue
             if options:
                 if match:
                     current['stem'] = prefix
@@ -987,6 +1104,16 @@ def text_questions(blocks, *, word=False, warnings=None):
                     current['issues'].append('选项前的原文归属待核对')
                     current['stem'] += '\n' + prefix
                 current['options'].extend(options)
+                if not match and not prefix and block.get('marked_text'):
+                    red_text = block['marked_text']
+                    marked = re.match(r'^([A-Z])[.．、:：)）]', red_text)
+                    if red_text == text:
+                        current.setdefault('_red_options', []).extend(option['label'] for option in options)
+                    elif len(options) == 1 and (
+                            red_text == options[0]['text'] or (marked and marked[1] == options[0]['label'])):
+                        current.setdefault('_red_options', []).append(options[0]['label'])
+                    else:
+                        current['issues'].append('选项标注需核对')
                 empty_options = []
                 if all(not option['text'] for option in options):
                     table_run = 0
@@ -1045,7 +1172,39 @@ def text_questions(blocks, *, word=False, warnings=None):
             for q in by_number.get(key, []):
                 q['issues'].append('集中答案匹配不确定')
     if word:
+        source_blocks = {(b['location'].get('paragraph'), b['location'].get('line')): b for b in blocks}
         for q in questions:
+            if (q['type'] == 'true_false' and not q['answer']
+                    and re.search(r'红色[为是](?:错误|正确)', q['chapter'])):
+                parts = [source_blocks.get((loc.get('paragraph'), loc.get('line')), {})
+                         for loc in q['sources']]
+                colors = {'plain' if not part.get('red_text')
+                          else 'red' if part['red_text'] == part['text'].strip()
+                          else 'mixed' for part in parts if part.get('text', '').strip()}
+                if colors == {'red'}:
+                    q['answer'] = '对'
+                elif colors != {'plain'}:
+                    q['issues'].append('判断题红色标记需核对')
+            marked = ''.join(dict.fromkeys(q.pop('_red_options', [])))
+            if marked and q['type'] == 'true_false':
+                choices = [WORD_TRUTH.fullmatch(o['text']) for o in q['options'] if o['label'] in marked]
+                if len(choices) == 1 and choices[0]:
+                    answer = choices[0][1]
+                    answer = '对' if answer in ('对', '正确', '√') else '错'
+                    existing = {'正确': '对', '√': '对', '错误': '错', '×': '错'}.get(q['answer'], q['answer'])
+                    if existing and existing != answer:
+                        q['issues'].append('选项标注与原答案不一致')
+                    elif not existing:
+                        q['answer'] = answer
+                else:
+                    q['issues'].append('判断题红色标记需核对')
+            elif marked:
+                if not q['answer']:
+                    q['answer'] = marked
+                    if len(marked) > 1 and q['type'] in ('single_choice', 'short_answer'):
+                        q['type'] = 'multi_choice'
+                elif re.sub(r'[\s,，、;；]', '', q['answer']).upper() != marked:
+                    q['issues'].append('选项标注与原答案不一致')
             word_blanks(q)
     return finalize(questions), loose
 

@@ -68,7 +68,7 @@ onMounted(load)
     <p class="summary">共 {{total}} 题 · 原题与已有答案</p><button class="light-button" @click="openEvidence">核对提取原文</button>
     <p v-if="error" role="alert">{{error}}</p>
     <article v-for="(q,index) in items" :key="q.id">
-      <div class="meta">{{index+1}} · {{types[q.type] || q.type}} <span v-if="q.chapter">· {{q.chapter}}</span></div>
+      <div class="meta">{{index+1}} · {{types[q.type] || q.type}}</div>
       <h2>{{q.practice_stem ?? q.stem}}</h2>
       <QuestionTable v-if="q.table?.blanks?.length" :table="q.table" />
       <QuestionTable v-for="(table, index) in q.tables" :key="index" :table="table" />
@@ -96,7 +96,7 @@ onMounted(load)
     </article>
     <button v-if="items.length<total || error" class="light-button" :disabled="busy" @click="load">{{busy?'加载中…':'继续加载'}}</button>
     <p v-else-if="busy">加载中…</p>
-    <div v-if="source" class="source"><button class="light-button" @click="source=null">关闭来源</button><h2>原文位置</h2><p v-for="(loc,i) in source.sources" :key="i">{{locationText(loc)}}</p></div>
+    <div v-if="source" class="source"><button class="light-button" @click="source=null">关闭来源</button><h2>原文位置</h2><p v-if="source.chapter">{{source.chapter}}</p><p v-for="(loc,i) in source.sources" :key="i">{{locationText(loc)}}</p></div>
     <div v-if="showingEvidence" class="source"><button class="light-button" @click="showingEvidence=false">关闭原文</button><p>包含未归属内容 · 共 {{evidence.length}} 段</p><p v-for="warning in evidenceWarnings" :key="warning">{{warning}}</p><div v-for="id in evidenceImages" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看文档原图 / 页面</button><img v-else :src="pictures[id]" alt="文档原图或页面"></div><article v-for="(b,i) in visibleEvidence" :key="i"><small>{{locationText(b.location)}}</small><p>{{b.text}}</p></article><button class="light-button" :disabled="evidenceOffset===0" @click="evidenceOffset=Math.max(0,evidenceOffset-30)">上一页</button><button class="light-button" :disabled="evidenceOffset+30>=evidence.length" @click="evidenceOffset+=30">下一页</button></div>
   </section>
 </template>

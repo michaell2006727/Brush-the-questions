@@ -116,10 +116,30 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(qs[0]['answer'],'B')
         self.assertEqual(qs[0]['sources'][-1]['page'],3)
 
-    def test_duplicate_and_option_gap_visible(self):
-        qs,_=text_questions([block('1. 同题'),block('A. 一 C. 三'),block('2. 同题')])
-        self.assertIn('疑似重复',qs[0]['issues'])
-        self.assertIn('选项缺失或顺序异常',qs[0]['issues'])
+    def test_duplicate_requires_matching_options_and_answers(self):
+        from parser import blank_question, finalize
+
+        def question(answer, option, number, table=None):
+            q = blank_question(str(number), '同题', {'kind': 'pdf', 'page': 1})
+            q.update(type='multi_choice', answer=answer, options=[
+                {'label': 'A', 'text': '一'},
+                {'label': 'B', 'text': option, 'table': table},
+            ])
+            return q
+
+        results = finalize([
+            question('AB', '二', 1), question('b,a', '二', 2),
+            question('AB', '另一选项', 3), question('B', '二', 4),
+            question('A', '第三种选项', 5),
+            question('AB', '二', 6, {'rows': [['表格选项']]}),
+        ])
+        self.assertEqual([q['can_grade'] for q in results], [False, False, True, True, True, True])
+        self.assertTrue(all('疑似重复' in q['issues'] for q in results[:2]))
+
+    def test_option_gap_remains_visible(self):
+        questions, _ = text_questions([block('1. 同题'), block('A. 一 C. 三'), block('2. 同题')])
+        self.assertNotIn('疑似重复', questions[0]['issues'])
+        self.assertIn('选项缺失或顺序异常', questions[0]['issues'])
 
     def test_gb18030_csv_quotes_and_newline(self):
         p=self.root/'quoted.csv'
@@ -156,6 +176,53 @@ class ParserTests(unittest.TestCase):
         d.save(p)
         q=parse(p)['questions'][0]
         self.assertEqual(q['answer'],'B');self.assertEqual(q['analysis'],'已有解析')
+
+    def test_word_distinguishes_written_answers_red_options_and_unmarked_judgments(self):
+        from docx import Document
+        from docx.shared import RGBColor
+
+        document = Document()
+        for text in ('一、单选题', '1. 流程顺序正确的是？', '1、先检查', '2、再启动',
+                     'A. 1→2', 'B. 2→1', 'A', '2. 选择所有正确项',
+                     'A. '):
+            document.add_paragraph(text)
+        document.paragraphs[-1].add_run('红色正文').font.color.rgb = RGBColor(255, 0, 0)
+        document.add_paragraph().add_run('B. 红色整项').font.color.rgb = RGBColor(255, 0, 0)
+        document.add_paragraph('3. 无颜色的多选答案')
+        document.add_paragraph('A. 甲 B. 乙')
+        document.add_paragraph('A,B')
+        document.add_paragraph('二、判断题（红色为错误）')
+        document.add_paragraph().add_run('1. 红色陈述').font.color.rgb = RGBColor(255, 0, 0)
+        document.add_paragraph('2. 有旁注的陈述')
+        document.add_paragraph('答案：错')
+        document.add_paragraph('3. 无标注的陈述')
+        path = self.root / 'answer-formats.docx'
+        document.save(path)
+
+        questions = parse(path)['questions']
+        self.assertEqual([q['answer'] for q in questions], ['A', 'AB', 'A,B', '对', '错', ''])
+        self.assertIn('2、再启动', questions[0]['stem'])
+        self.assertEqual(questions[1]['type'], 'multi_choice')
+        self.assertFalse(questions[-1]['can_grade'])
+
+    def test_word_highlighted_answer_and_written_fill_blank(self):
+        from docx import Document
+        from docx.enum.text import WD_COLOR_INDEX
+
+        document = Document()
+        document.add_paragraph('一、单选题')
+        document.add_paragraph('1. 第一题')
+        document.add_paragraph('A. 甲')
+        document.add_paragraph().add_run('B. 乙').font.highlight_color = WD_COLOR_INDEX.YELLOW
+        document.add_paragraph('二、填空题')
+        document.add_paragraph('1. 匿名函数用__lambda____。')
+        path = self.root / 'highlight-and-blank.docx'
+        document.save(path)
+
+        choice, blank = parse(path)['questions']
+        self.assertEqual(choice['answer'], 'B')
+        self.assertEqual(blank['answer'], 'lambda')
+        self.assertEqual(blank['practice_stem'], '匿名函数用______。')
 
     def test_docx_line_breaks_and_tabs_preserve_questions_and_options(self):
         from docx import Document
