@@ -242,13 +242,20 @@ pub async fn document_request(
     asset: Option<String>,
     offset: Option<u32>,
     fields: Option<Value>,
+    mode: Option<String>,
 ) -> Result<Value, AuthError> {
     let valid = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
     if !valid(&id) {
         return Err(AuthError::new("INVALID_INPUT"));
     }
     let (route, body) = match kind.as_str() {
-        "practice_latest" => (format!("api/v1/banks/{id}/practice"), None),
+        "practice_latest" => {
+            let mode = mode.as_deref().unwrap_or("sequence");
+            if !matches!(mode, "sequence" | "random") {
+                return Err(AuthError::new("INVALID_INPUT"));
+            }
+            (format!("api/v1/banks/{id}/practice?mode={mode}"), None)
+        }
         "practice_start" => (
             format!("api/v1/banks/{id}/practice"),
             Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
