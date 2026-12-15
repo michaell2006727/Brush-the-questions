@@ -36,6 +36,13 @@ const source=ref<OriginalQuestion|null>(null)
 const evidence=ref<{text:string;location:Record<string,unknown>}[]>([]), evidenceOffset=ref(0), showingEvidence=ref(false)
 const evidenceImages=ref<string[]>([])
 const evidenceWarnings=ref<string[]>([])
+function closeOverlay() {
+  if (sheetOpen.value) { sheetOpen.value=false; return true }
+  if (source.value) { source.value=null; return true }
+  if (showingEvidence.value) { showingEvidence.value=false; return true }
+  return false
+}
+defineExpose({ closeOverlay })
 const visibleEvidence=computed(()=>evidence.value.slice(evidenceOffset.value,evidenceOffset.value+30))
 function locationText(loc:Record<string,unknown>) {
   const line = loc.line ? ` · 第 ${loc.line} 行` : ''

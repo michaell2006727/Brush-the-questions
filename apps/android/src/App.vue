@@ -3,8 +3,22 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AccountView from './AccountView.vue'
 import ImportView from './ImportView.vue'
 import BankView from './BankView.vue'
-const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习')
-function openBank(id:string) { selectedBankTitle.value=banks.value?.find(bank=>bank.id===id)?.title ?? '题库练习'; selectedBank.value=id; page.value='练习方式' }
+import shuffleIcon from '../../android-preview/ui/assets/shuffle.png'
+import layersIcon from '../../android-preview/ui/assets/layers.png'
+const bankView=ref<{closeOverlay:()=>boolean}|null>(null)
+const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习'), modeOrigin = ref('题库')
+async function openBank(id:string) {
+  const owner = session.value?.account.id
+  const title = banks.value?.find(bank=>bank.id===id)?.title
+  modeOrigin.value = page.value === '练习' ? '练习' : '题库'
+  selectedBank.value=id; selectedBankTitle.value=title ?? '题库练习'; page.value='练习方式'
+  if (!title && owner) {
+    try {
+      const rows=await auth.banks()
+      if (selectedBank.value===id && signedIn.value && session.value?.account.id===owner) selectedBankTitle.value=rows.find(bank=>bank.id===id)?.title ?? '题库练习'
+    } catch { /* The questions request still provides its own retry/error state. */ }
+  }
+}
 import { auth, message, type AuthError, type BankSummary, type Session } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
@@ -12,13 +26,56 @@ const page = ref('题库'), previousPage = ref('题库'), pendingTarget = ref('�
 const loginVisible = ref(false), session = ref<Session | null>(null), verified = ref(false)
 const notice = ref(''), busy = ref(false)
 const tabs = ['题库', '练习', '错题', '我的']
+const navPosition = ref<number | null>(null)
+const navElement = ref<HTMLElement | null>(null)
+let navPointer: {id:number; startX:number; startY:number; position:number; dragged:boolean} | null = null
+let ignoreNavClickUntil = 0
+const activeTab = computed(() => {
+  if (page.value === '练习方式') return modeOrigin.value === '练习' ? 1 : 0
+  if (page.value === '导入题目') return 0
+  return Math.max(0, tabs.indexOf(page.value))
+})
+function navDown(event:PointerEvent) {
+  if (!event.isPrimary || event.button !== 0 || !(event.target as HTMLElement).closest('button')) return
+  navPointer={id:event.pointerId,startX:event.clientX,startY:event.clientY,position:activeTab.value,dragged:false}
+}
+function navMove(event:PointerEvent) {
+  const pointer=navPointer, nav=navElement.value
+  if (!pointer || !nav || pointer.id!==event.pointerId) return
+  if (!pointer.dragged) {
+    if (Math.abs(event.clientX-pointer.startX)<8 || Math.abs(event.clientX-pointer.startX)<Math.abs(event.clientY-pointer.startY)) return
+    pointer.dragged=true; nav.setPointerCapture(pointer.id)
+  }
+  const first=nav.querySelector('button')?.getBoundingClientRect()
+  if (!first) return
+  pointer.position=Math.max(0,Math.min(tabs.length-1,(event.clientX-(first.left+first.width/2))/first.width))
+  navPosition.value=pointer.position
+}
+function navEnd(event:PointerEvent, commit:boolean) {
+  const pointer=navPointer
+  if (!pointer || event.pointerId!==pointer.id) return
+  navPointer=null; navPosition.value=null
+  if (navElement.value?.hasPointerCapture(pointer.id)) navElement.value.releasePointerCapture(pointer.id)
+  if (pointer.dragged) {
+    ignoreNavClickUntil=performance.now()+450
+    if (commit) navigate(tabs[Math.round(pointer.position)])
+  }
+}
+function navClick(event:MouseEvent, tab:string) {
+  if (event.detail!==0 && performance.now()<ignoreNavClickUntil) return
+  navigate(tab)
+}
+
 const iconPaths: Record<string, string> = {
   题库:'M12 6C9 3.8 5 3.8 2.5 5v14c3-1.3 6.4-1.1 9.5 .8 3.1-1.9 6.5-2.1 9.5-.8V5C19 3.8 15 3.8 12 6Zm0 0v13.8',
   练习:'m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4',
   错题:'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3H9z M8.5 14l2.5 2.5 4.5-5',
   我的:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2z',
+  顺序:'M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1',
+  收藏:'m12 3 2.7 5.5 6.1 .9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
   搜索:'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.7 4.3L20 20',
 }
+const laterModes = [{name:'随机练习',image:shuffleIcon},{name:'章节练习',image:layersIcon},{name:'收藏练习',icon:'收藏'},{name:'背题模式',icon:'题库'},{name:'模拟考试',icon:'错题'}]
 const signedIn = computed(() => session.value !== null && verified.value)
 const libraryOwner = computed(() => signedIn.value ? session.value?.account.id : undefined)
 const banks = ref<BankSummary[] | null>(null)
@@ -31,7 +88,7 @@ watch([libraryOwner, page], async ([owner, currentPage], _, onCleanup) => {
   banks.value = null
   bankError.value = ''
   bankQuery.value = ''
-  if (!owner || currentPage !== '题库') return
+  if (!owner || !['题库', '练习'].includes(currentPage)) return
   let active = true
   onCleanup(() => { active = false })
   try {
@@ -101,6 +158,8 @@ onMounted(() => {
   if (isTauri()) void onBackButtonPress(({ canGoBack }) => {
     if (busy.value) return
     if (loginVisible.value) cancel()
+    else if (page.value === '题目') { if (!bankView.value?.closeOverlay()) page.value='练习方式' }
+    else if (page.value === '练习方式') navigate(modeOrigin.value)
     else if (page.value !== '题库') page.value = '题库'
     else if (canGoBack) history.back()
     else void invoke('auth_exit').catch(() => {})
@@ -112,30 +171,39 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
   <div class="shell" :data-page="page">
     <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
     <template v-else>
-      <header v-if="page !== '题目'"><button v-if="(page === '导入题目' || page === '题目' || page === '练习方式')" class="import-back" type="button" aria-label="返回题库" @click="navigate('题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <header v-if="page !== '题目'"><button v-if="(page === '导入题目' || page === '题目' || page === '练习方式')" class="import-back" type="button" aria-label="返回题库" @click="navigate(page === '练习方式' ? modeOrigin : '题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
       <main :class="{ 'practice-main': page === '题目' }">
         <template v-if="page === '题库'">
           <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input v-model="bankQuery" type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
           <div class="count-strip"><b>我的题库<span v-if="signedIn && banks"> · {{ banks.length }} 个</span></b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
           <p v-if="signedIn && bankError" class="feedback" role="status">{{ bankError }}</p>
           <p v-else-if="signedIn && !banks" class="feedback" role="status">正在加载题库…</p>
-          <ul v-else-if="signedIn && visibleBanks?.length" aria-label="我的题库"><li v-for="bank in visibleBanks" :key="bank.id"><button class="bank-entry" type="button" @click="openBank(bank.id)">{{ bank.title }} <span>查看题目 ›</span></button></li></ul>
+          <ul v-else-if="signedIn && visibleBanks?.length" class="bank-list" aria-label="我的题库"><li v-for="bank in visibleBanks" :key="bank.id"><button class="bank-entry" type="button" @click="openBank(bank.id)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><b>{{ bank.title }}</b><span aria-hidden="true">›</span></button></li></ul>
           <p v-else-if="signedIn && banks?.length" class="feedback" role="status">没有匹配的题库。</p>
           <section v-else class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </template>
+        <section v-else-if="page === '练习' && signedIn" class="practice-home">
+          <div class="resume"><h2>还没有可续练的记录</h2><p>当前作答暂保留在页面内，跨设备续做将在后续开放。</p></div>
+          <h2 class="section-title">选择题库</h2>
+          <p v-if="bankError" role="alert">{{bankError}} <button type="button" @click="page='题库'">返回题库</button></p>
+          <p v-else-if="!banks" role="status">正在加载题库…</p>
+          <div v-else-if="banks.length" class="practice-list"><button v-for="bank in banks" :key="bank.id" class="practice-bank" type="button" @click="openBank(bank.id)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><b>{{bank.title}}</b><span aria-hidden="true">›</span></button></div>
+          <section v-else class="empty"><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
+        </section>
         <ImportView v-else-if="page === '导入题目' && session" :key="session.account.id" @open-bank="openBank" />
-        <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary">顺序练习</div><div class="mode-grid"><button class="mode selected" type="button" aria-pressed="true">☰ <b>顺序练习</b></button><button v-for="mode in ['随机练习','章节练习','收藏练习','背题模式','模拟考试']" :key="mode" class="mode" type="button" disabled><span>◇</span><b>{{mode}}</b><small>后续开放</small></button></div><button class="primary" type="button" @click="page='题目'">开始练习</button></section>
-        <BankView v-else-if="page === '题目' && selectedBank && signedIn" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" @back="page='练习方式'" />
+        <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary">顺序练习</div><div class="mode-grid"><button class="mode selected" type="button" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['顺序']"/></svg><b>顺序练习</b></button><button v-for="mode in laterModes" :key="mode.name" class="mode" type="button" disabled><img v-if="mode.image" class="icon" :src="mode.image" alt=""><svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[mode.icon!]"/></svg><b>{{mode.name}}</b><small>后续开放</small></button></div><button class="primary" type="button" @click="page='题目'">开始练习</button></section>
+        <BankView v-else-if="page === '题目' && selectedBank && signedIn" ref="bankView" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" @back="page='练习方式'" />
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
-        <section v-else-if="page === '我的'" class="empty"><h2>{{ session?.account.username }}</h2><p>已登录</p><button class="primary" type="button" :disabled="busy" @click="logout">{{ busy ? '请稍候…' : '退出登录' }}</button></section>
+        <section v-else-if="page === '错题'" class="wrong-home"><label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input type="search" aria-label="搜索错题" placeholder="搜索错题" disabled></label><div class="segments"><button type="button" disabled>全部</button><button type="button" disabled>待巩固</button><button type="button" disabled>接近掌握</button></div><section class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['错题']"/></svg><h2>错题功能尚未开放</h2><p>错题记录与重练将在后续版本接入。</p></section></section>
+        <section v-else-if="page === '我的'" class="profile-home"><div class="profile-account"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['我的']"/></svg><div><b>个人学习空间</b><small>{{session?.account.username}} · 已登录</small></div></div><div class="profile-stats"><h2>学习统计</h2><p>练习统计将在后续版本开放。</p></div><h2 class="section-title">学习记录</h2><div class="profile-panel"><button disabled>练习记录 <small>后续开放</small></button><button disabled>模考记录 <small>后续开放</small></button></div><h2 class="section-title">学习设置</h2><div class="profile-panel"><button disabled>错题设置 <small>后续开放</small></button></div><h2 class="section-title">数据与连接</h2><div class="profile-panel"><button disabled>服务状态 <small>后续开放</small></button><button disabled>备份与恢复 <small>后续开放</small></button></div><h2 class="section-title">应用</h2><div class="profile-panel"><button disabled>关于与更新 <small>后续开放</small></button><button type="button" :disabled="busy" @click="logout">{{busy ? '请稍候…' : '退出登录'}} <span>›</span></button></div></section>
         <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
         <output v-if="notice" class="feedback" role="status">{{ notice }}</output>
       </main>
-      <nav v-if="page !== '题目'" aria-label="主导航"><span class="nav-glass" :style="{ transform: `translateX(${Math.max(0, tabs.indexOf(page)) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (tab === '题库' && page === '导入题目') ? 'page' : undefined" @click="navigate(tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
+      <nav v-if="page !== '题目'" ref="navElement" aria-label="主导航" :data-dragging="navPosition !== null ? '' : undefined" @pointerdown="navDown" @pointermove="navMove" @pointerup="navEnd($event,true)" @pointercancel="navEnd($event,false)" @lostpointercapture="navEnd($event,false)"><span class="nav-glass" :style="{ transform: `translateX(${(navPosition ?? activeTab) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (page === '导入题目' && tab === '题库') || (page === '练习方式' && tab === modeOrigin) ? 'page' : undefined" @click="navClick($event,tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
     </template>
   </div>
 </template>
 
-<style scoped>.bank-entry{width:100%;padding:18px 14px;border:0;background:#fafbfc;border-radius:14px;text-align:left;min-height:56px;font:inherit;margin-bottom:10px;overflow-wrap:anywhere}.bank-entry span{display:block;font-size:12px;color:#737780;margin-top:5px}.mode-page>p{color:#626773;font-size:13px;margin:8px 2px}.mode-page h2{font-size:24px;overflow-wrap:anywhere}.mode-summary{border-radius:14px;background:#fff;padding:16px;margin:12px 0}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mode{min-height:80px;border:1px solid transparent;border-radius:15px;background:#fafbfc;color:#171717;display:flex;align-items:center;gap:10px;padding:15px;text-align:left}.mode.selected{border-color:#171717}.mode:disabled{opacity:.55}.mode small{font-size:11px;margin-left:auto}.practice-main{padding:0;overflow:hidden;display:flex;flex-direction:column}
-.bank-entry{color:#141517}ul[aria-label="我的题库"]{list-style:none;padding:0;margin:0}
+<style scoped>.bank-entry,.practice-bank{width:100%;display:flex;align-items:center;gap:14px;padding:10px 14px;border:1px solid #dfe1e6;background:#fafbfc;border-radius:14px;text-align:left;min-height:48px;font:inherit;margin-bottom:8px;color:#141517;transition:transform .13s ease,box-shadow .13s ease}.bank-entry b,.practice-bank b{flex:1;min-width:0;overflow-wrap:anywhere}.bank-entry span,.practice-bank span{display:grid;place-items:center;width:23px;height:23px;border-radius:50%;background:#222;color:white;font-size:20px}.bank-entry:active,.practice-bank:active{transform:scale(.975)}.resume{background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px;padding:16px}.resume h2{margin:0 0 6px}.resume p{color:#575960;margin:0;font-size:14px}.section-title{margin:18px 3px 9px}.practice-list{padding:4px;background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px}.practice-bank{border:0;border-radius:8px;background:transparent;margin:0}.practice-bank+.practice-bank{border-top:1px solid #dfe1e6}.practice-bank span{background:none;color:#50535a}.wrong-home .search{background:#e6e8ed;box-shadow:none}.segments{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0 14px}.segments button{border:0;border-radius:999px;min-height:37px;background:#fafbfc}.profile-account,.profile-stats,.profile-panel{background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px;padding:14px;box-shadow:0 4px 12px #191f2f10}.profile-account{display:flex;align-items:center;gap:14px}.profile-account>.icon{width:41px;height:41px;border-radius:10px;background:#eceef2;padding:8px}.profile-account small{display:block;margin-top:3px}.profile-stats{margin-top:12px}.profile-stats h2{margin:0 0 8px}.profile-stats p{margin:0;color:#575960;font-size:14px}.profile-panel{padding:0 14px}.profile-panel button{width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;border:0;background:none;min-height:48px;color:#141517}.profile-panel button+button{border-top:1px solid #dfe1e6}.profile-panel button:disabled{opacity:.55}.mode-page>p{color:#626773;font-size:13px;margin:8px 2px}.mode-page h2{font-size:24px;overflow-wrap:anywhere}.mode-summary{border-radius:14px;background:#fff;padding:16px;margin:12px 0}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mode{min-height:80px;border:1px solid transparent;border-radius:15px;background:#fafbfc;color:#171717;display:flex;align-items:center;gap:10px;padding:15px;text-align:left}.mode.selected{border-color:#171717}.mode:disabled{opacity:.55}.mode .icon{width:30px;height:30px;object-fit:contain}.mode small{font-size:10px;margin-left:auto}.practice-main{padding:0;overflow:hidden;display:flex;flex-direction:column}
+nav{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}nav[data-dragging] .nav-glass{transition:none}@media(prefers-reduced-motion:reduce){.bank-entry,.practice-bank,.nav-glass{transition:none}}ul[aria-label="我的题库"]{list-style:none;padding:0;margin:0}
 </style>
