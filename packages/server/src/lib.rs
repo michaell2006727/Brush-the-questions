@@ -5,6 +5,7 @@ pub mod auth;
 pub mod document;
 mod imports;
 mod library;
+mod practice;
 use axum::{
     extract::DefaultBodyLimit,
     http::{header, StatusCode},
@@ -44,6 +45,14 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                 .route("/api/v1/imports/{id}/hide", post(imports::hide))
                 .route("/api/v1/imports/{id}/mapping", post(document::mapping))
                 .route("/api/v1/imports/{id}/evidence", get(document::evidence))
+                .route(
+                    "/api/v1/banks/{id}/practice",
+                    get(practice::latest).post(practice::start),
+                )
+                .route(
+                    "/api/v1/practice/{id}/save",
+                    post(practice::save).layer(DefaultBodyLimit::max(512 * 1024)),
+                )
                 .route("/api/v1/banks/{id}/questions", get(document::questions))
                 .route("/api/v1/banks/{id}/evidence", get(document::bank_evidence))
                 .route("/api/v1/banks/{bank_id}/assets/{id}", get(document::asset))

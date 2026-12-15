@@ -106,6 +106,7 @@ pub enum AuthError {
     EncryptedImport,
     Credentials,
     Duplicate,
+    Conflict,
     Unauthorized,
     NotFound,
     Limited,
@@ -121,6 +122,7 @@ impl IntoResponse for AuthError {
             Self::EncryptedImport => (StatusCode::UNPROCESSABLE_ENTITY, "ENCRYPTED_IMPORT_FILE"),
             Self::Credentials => (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"),
             Self::Duplicate => (StatusCode::CONFLICT, "ACCOUNT_EXISTS"),
+            Self::Conflict => (StatusCode::CONFLICT, "VERSION_CONFLICT"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
             Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Limited => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
@@ -172,9 +174,9 @@ impl AuthStore {
         let path = path.as_ref();
         let db = Connection::open(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (1..5).contains(&version) {
+        if (1..6).contains(&version) {
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            let backup = path.with_extension(format!("pre-v5-{stamp}.sqlite"));
+            let backup = path.with_extension(format!("pre-v6-{stamp}.sqlite"));
             db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
         }
         Self::with_clock(
@@ -195,7 +197,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 5 {
+        if version > 6 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -263,6 +265,19 @@ impl AuthStore {
             "SELECT version FROM schema_migrations WHERE version=5",
             [],
             |r| r.get::<_, u32>(0),
+        )?;
+        if version < 6 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/006_practice.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=6",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare(
+            "SELECT id,owner_id,bank_id,questions,state,version FROM practice_sessions LIMIT 0",
         )?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =

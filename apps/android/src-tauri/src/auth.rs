@@ -83,6 +83,8 @@ impl AuthState {
                     | "INVALID_CREDENTIALS"
                     | "ACCOUNT_EXISTS"
                     | "UNAUTHORIZED"
+                    | "NOT_FOUND"
+                    | "VERSION_CONFLICT"
                     | "RATE_LIMITED"),
                 ) => code,
                 _ => "UNAVAILABLE",
@@ -246,6 +248,15 @@ pub async fn document_request(
         return Err(AuthError::new("INVALID_INPUT"));
     }
     let (route, body) = match kind.as_str() {
+        "practice_latest" => (format!("api/v1/banks/{id}/practice"), None),
+        "practice_start" => (
+            format!("api/v1/banks/{id}/practice"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
+        "practice_save" => (
+            format!("api/v1/practice/{id}/save"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
         "questions" => (
             format!("api/v1/banks/{id}/questions?offset={}", offset.unwrap_or(0)),
             None,

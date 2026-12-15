@@ -1,18 +1,57 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import QuestionTable from './QuestionTable.vue'
 import { gradeAnswer, answerChoices, type Result } from './grading'
-import { auth, message, type OriginalQuestion } from './auth'
+import { auth, message, type OriginalQuestion, type PracticeProgress } from './auth'
 const props=defineProps<{bankId:string;bankTitle:string}>()
 const emit=defineEmits<{ back: [] }>()
 const items=ref<OriginalQuestion[]>([]), total=ref(0), error=ref(''), busy=ref(false)
 const position=ref(0), sheetOpen=ref(false), sheetTitle=ref<HTMLElement|null>(null)
 const current=computed(()=>items.value[position.value])
 const submittedCount=computed(()=>Object.keys(results.value).length)
-function jump(index:number) { position.value=index; sheetOpen.value=false }
+function jump(index:number) { position.value=index; sheetOpen.value=false; scheduleSave(0) }
 async function openSheet() { sheetOpen.value=true; await nextTick(); sheetTitle.value?.focus() }
 const responses=ref<Record<string,string[]>>({})
 const results=ref<Record<string,Result>>({})
+const sessionId=ref(''), serverVersion=ref(0)
+const saveStatus=ref<'loading'|'saving'|'saved'|'error'|'conflict'>('loading')
+const selfJudgments=ref<Record<string,'self-correct'|'self-incorrect'>>({})
+const startRequestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+let active=true, dirty=false, saving=false, saveTimer:ReturnType<typeof setTimeout>|undefined
+let pending:{request_id:string;version:number;progress:PracticeProgress}|null=null
+function requestId() { return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('') }
+function progress():PracticeProgress { return {position:position.value,responses:Object.fromEntries(Object.entries(responses.value).map(([id,values])=>[id,[...values]])),submitted:Object.keys(results.value),self_judgments:{...selfJudgments.value}} }
+function scheduleSave(delay=500) {
+  if (!sessionId.value || saveStatus.value==='conflict') return
+  dirty=true
+  if (saveStatus.value==='error') return
+  saveStatus.value='saving'
+  clearTimeout(saveTimer)
+  saveTimer=setTimeout(()=>{void flushSave()},delay)
+}
+async function flushSave() {
+  if (saving || !active || saveStatus.value==='conflict' || !sessionId.value) return
+  if (!pending && dirty) { pending={request_id:requestId(),version:serverVersion.value,progress:progress()}; dirty=false }
+  if (!pending) { saveStatus.value='saved'; return }
+  saving=true; saveStatus.value='saving'
+  try {
+    const saved=await auth.practiceSave(sessionId.value,pending)
+    if (!active) return
+    pending=null; serverVersion.value=saved.version
+    if (saved.current_version!==saved.version) { saveStatus.value='conflict'; return }
+    if (dirty) { saving=false; await flushSave(); return }
+    saveStatus.value='saved'
+  } catch (e) {
+    if (active) saveStatus.value=(e as {code?:string}).code==='VERSION_CONFLICT' ? 'conflict' : 'error'
+  } finally { saving=false }
+}
+function retrySave() { if (saveStatus.value==='error') void flushSave() }
+function judge(q:OriginalQuestion, value:'self-correct'|'self-incorrect') { selfJudgments.value[q.id]=value; results.value[q.id]=value; scheduleSave(0) }
+async function recheckForeground() {
+  if (document.visibilityState!=='visible' || !sessionId.value || saving || dirty || pending || saveStatus.value!=='saved') return
+  try { const latest=await auth.practiceLatest(props.bankId); if (active && (latest.id!==sessionId.value || latest.version!==serverVersion.value)) saveStatus.value='conflict' } catch { /* Retry on the next save or foreground transition. */ }
+}
+
 function optionState(q:OriginalQuestion, label:string) {
   if (!results.value[q.id] || !q.can_grade) return ''
   const truth=(v:string)=>/^(对|正确|√|✓|TRUE|T)$/i.test(v.trim()) ? '对' : /^(错|错误|×|✗|FALSE|F)$/i.test(v.trim()) ? '错' : v
@@ -24,13 +63,15 @@ function selected(q:OriginalQuestion, value:string) {
   responses.value[q.id]=q.type === 'multi_choice'
     ? (previous.includes(value) ? previous.filter(a=>a!==value) : [...previous,value])
     : [value]
+  scheduleSave()
 }
 function fill(q:OriginalQuestion, index:number, event:Event) {
   const values=responses.value[q.id] ?? []
   values[index]=(event.target as HTMLInputElement).value
   responses.value[q.id]=values
+  scheduleSave()
 }
-function submit(q:OriginalQuestion) { results.value[q.id]=gradeAnswer(q, responses.value[q.id] ?? []) }
+function submit(q:OriginalQuestion) { results.value[q.id]=gradeAnswer(q, responses.value[q.id] ?? []); scheduleSave(0) }
 const pictures=ref<Record<string,string>>({})
 const source=ref<OriginalQuestion|null>(null)
 const evidence=ref<{text:string;location:Record<string,unknown>}[]>([]), evidenceOffset=ref(0), showingEvidence=ref(false)
@@ -55,28 +96,34 @@ async function openEvidence() {try {const result=await auth.bankEvidence(props.b
 const types:Record<string,string>={single_choice:'单选题',multi_choice:'多选题',true_false:'判断题',fill_blank:'填空题',short_answer:'简答题'}
 async function load() {
   if(busy.value) return
-  busy.value=true;error.value=''
+  busy.value=true;error.value='';saveStatus.value='loading'
   try {
-    do {
-      const result=await auth.questions(props.bankId,items.value.length)
-      if (!result.items.length && items.value.length < result.total) throw new Error('题目加载未完成，请重试')
-      items.value.push(...result.items);total.value=result.total
-    } while (items.value.length < total.value)
-  }
-  catch(e){error.value=message(e)}finally{busy.value=false}
+    let session
+    try { session=await auth.practiceLatest(props.bankId) }
+    catch(e) { if ((e as {code?:string}).code!=='NOT_FOUND') throw e; session=await auth.practiceStart(props.bankId,startRequestId) }
+    if (!active) return
+    sessionId.value=session.id; serverVersion.value=session.version
+    items.value=session.questions; total.value=session.questions.length
+    position.value=session.progress.position; responses.value=session.progress.responses
+    selfJudgments.value=session.progress.self_judgments ?? {}
+    const byId=new Map(session.questions.map(q=>[q.id,q]))
+    for (const id of session.progress.submitted) { const q=byId.get(id); if(q) results.value[id]=selfJudgments.value[id] ?? gradeAnswer(q,responses.value[id] ?? []) }
+    saveStatus.value='saved'
+  } catch(e) {if(active){error.value=message(e);saveStatus.value='error'}} finally {if(active) busy.value=false}
 }
 async function picture(id:string) {
   try {const image=await auth.asset(props.bankId,id);if(image.media_type==='image/png')pictures.value[id]='data:image/png;base64,'+image.data}
   catch(e){error.value=message(e)}
 }
-onMounted(load)
+onMounted(()=>{void load();document.addEventListener('visibilitychange',recheckForeground)})
+onUnmounted(()=>{active=false;clearTimeout(saveTimer);document.removeEventListener('visibilitychange',recheckForeground)})
 </script>
 <template>
   <section class="practice-screen">
     <header class="practice-header"><button class="back" type="button" aria-label="返回题库" @click="emit('back')">‹</button><h1>顺序练习</h1><button class="sheet-trigger" type="button" :disabled="!items.length" @click="openSheet">答题卡</button></header>
     <div class="progress"><div><span>{{bankTitle}}</span><b>{{items.length ? position+1 : 0}} / {{total}}</b></div><div class="progress-track" role="progressbar" aria-label="练习进度" :aria-valuenow="items.length ? position+1 : 0" :aria-valuemax="total"><i :style="{width: total ? ((position+1)/total*100)+'%' : '0%'}"></i></div></div>
     <main class="question-scroll">
-      <p class="save-hint">本次作答仅在当前页面保留，退出后不会保存</p>
+      <p class="save-hint" role="status">{{saveStatus==='saved' ? '已保存至服务器' : saveStatus==='loading' ? '正在读取服务器进度…' : saveStatus==='saving' ? '正在保存…' : saveStatus==='conflict' ? '其他设备已更新进度，请返回后重新进入。' : '保存失败，点击重试。'}} <button v-if="saveStatus==='error' && sessionId" type="button" @click="retrySave">重试</button></p>
       <p v-if="error" role="alert">{{error}}</p>
       <article v-if="current" class="question-card"><template v-for="q in [current]" :key="q.id">
         <div class="question-top"><span class="tag">{{types[q.type] || q.type}}</span><button class="plain" type="button" @click="source=q">查看来源 ›</button></div>
@@ -86,18 +133,18 @@ onMounted(load)
         <div v-for="id in q.images" :key="id"><button v-if="!pictures[id]" class="plain" type="button" @click="picture(id)">查看原图 / 页面</button><img v-else :src="pictures[id]" alt="原文图片或页面" loading="lazy"></div>
         <div v-if="q.issues.length" class="issues"><strong>需核对</strong><p v-for="issue in q.issues" :key="issue">{{issue}}</p></div>
         <div v-if="q.options.length && !q.blanks?.length" class="options">
-          <button v-for="option in q.options" :key="option.label" class="option" :class="[optionState(q,option.label), {picked: responses[q.id]?.includes(option.label)}]" type="button" :disabled="!!results[q.id]" :aria-pressed="responses[q.id]?.includes(option.label) ?? false" @click="selected(q,option.label)"><b class="option-letter">{{option.label}}</b><span class="option-text">{{option.text}}<QuestionTable v-if="option.table" :table="option.table" /></span></button>
+          <button v-for="option in q.options" :key="option.label" class="option" :class="[optionState(q,option.label), {picked: responses[q.id]?.includes(option.label)}]" type="button" :disabled="!!results[q.id] || saveStatus==='conflict'" :aria-pressed="responses[q.id]?.includes(option.label) ?? false" @click="selected(q,option.label)"><b class="option-letter">{{option.label}}</b><span class="option-text">{{option.text}}<QuestionTable v-if="option.table" :table="option.table" /></span></button>
         </div>
-        <div v-else-if="q.type==='true_false' && !q.blanks?.length" class="options"><button v-for="label in ['对','错']" :key="label" class="option" :class="[optionState(q,label), {picked:responses[q.id]?.includes(label)}]" type="button" :disabled="!!results[q.id]" :aria-pressed="responses[q.id]?.includes(label) ?? false" @click="selected(q,label)">{{label}}</button></div>
+        <div v-else-if="q.type==='true_false' && !q.blanks?.length" class="options"><button v-for="label in ['对','错']" :key="label" class="option" :class="[optionState(q,label), {picked:responses[q.id]?.includes(label)}]" type="button" :disabled="!!results[q.id] || saveStatus==='conflict'" :aria-pressed="responses[q.id]?.includes(label) ?? false" @click="selected(q,label)">{{label}}</button></div>
         <div v-if="q.blanks?.length && q.options.length" class="options"><div v-for="option in q.options" :key="option.label" class="option"><b class="option-letter">{{option.label}}</b><span class="option-text">{{option.text}}<QuestionTable v-if="option.table" :table="option.table" /></span></div></div>
-        <div v-if="(q.blanks?.length || (!q.options.length && q.type!=='true_false')) && !results[q.id]" class="text-inputs"><label v-for="(blank,i) in q.blanks" :key="blank.number">空 {{blank.number}} <input :value="responses[q.id]?.[i] ?? ''" @input="fill(q,i,$event)" /></label><textarea v-if="!q.blanks?.length" aria-label="作答内容" :value="responses[q.id]?.[0] ?? ''" @input="fill(q,0,$event)"></textarea></div>
+        <div v-if="(q.blanks?.length || (!q.options.length && q.type!=='true_false')) && !results[q.id]" class="text-inputs"><label v-for="(blank,i) in q.blanks" :key="blank.number">空 {{blank.number}} <input :disabled="saveStatus==='conflict'" :value="responses[q.id]?.[i] ?? ''" @input="fill(q,i,$event)" /></label><textarea v-if="!q.blanks?.length" :disabled="saveStatus==='conflict'" aria-label="作答内容" :value="responses[q.id]?.[0] ?? ''" @input="fill(q,0,$event)"></textarea></div>
         <div v-if="results[q.id]" class="result-strip" role="status"><b>{{ results[q.id]==='correct' ? '回答正确' : results[q.id]==='incorrect' ? '回答错误' : results[q.id]==='self-correct' ? '自判正确' : results[q.id]==='self-incorrect' ? '自判错误' : results[q.id]==='self-pending' ? '请对照参考答案自行判断' : '本题暂不自动判分' }}</b><span>参考答案 <strong>{{q.answer || '待补充'}}</strong></span></div>
         <div v-if="results[q.id] && q.analysis" class="explanation"><h3>原解析</h3><p>{{q.analysis}}</p></div><QuestionTable v-if="results[q.id] && q.table" :table="{rows:q.table.rows}" />
-        <div v-if="results[q.id]==='self-pending'" class="self-judge"><button type="button" @click="results[q.id]='self-correct'">我答对了</button><button type="button" @click="results[q.id]='self-incorrect'">我答错了</button></div>
+        <div v-if="results[q.id]==='self-pending'" class="self-judge"><button type="button" :disabled="saveStatus==='error' || saveStatus==='conflict'" @click="judge(q,'self-correct')">我答对了</button><button type="button" :disabled="saveStatus==='error' || saveStatus==='conflict'" @click="judge(q,'self-incorrect')">我答错了</button></div>
       </template></article>
-      <button v-if="items.length<total || error" class="plain" :disabled="busy" @click="load">{{busy?'加载中…':'继续加载'}}</button><p v-else-if="busy">加载中…</p>
+      <button v-if="!sessionId && error" class="plain" :disabled="busy" @click="load">{{busy?'加载中…':'继续加载'}}</button><p v-else-if="busy">加载中…</p>
     </main>
-    <footer v-if="current" class="practice-dock"><button type="button" class="secondary" :disabled="position===0" @click="jump(position-1)">上一题</button><button v-if="!results[current.id]" type="button" class="secondary" :disabled="position+1>=items.length" @click="jump(position+1)">跳过</button><button v-if="!results[current.id]" type="button" class="primary-action" :disabled="!responses[current.id]?.some(value=>value.trim())" @click="submit(current)">提交答案</button><button v-else type="button" class="primary-action" :disabled="position+1>=items.length" @click="jump(position+1)">下一题</button></footer>
+    <footer v-if="current" class="practice-dock"><button type="button" class="secondary" :disabled="position===0" @click="jump(position-1)">上一题</button><button v-if="!results[current.id]" type="button" class="secondary" :disabled="position+1>=items.length" @click="jump(position+1)">跳过</button><button v-if="!results[current.id]" type="button" class="primary-action" :disabled="saveStatus==='error' || saveStatus==='conflict' || !responses[current.id]?.some(value=>value.trim())" @click="submit(current)">提交答案</button><button v-else type="button" class="primary-action" :disabled="position+1>=items.length" @click="jump(position+1)">下一题</button></footer>
     <Teleport to="body"><div v-if="sheetOpen" class="sheet-backdrop" @click.self="sheetOpen=false" @keydown.esc="sheetOpen=false"><section class="answer-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="handle"></div><div class="question-top"><h2 id="sheet-title" ref="sheetTitle" tabindex="-1">答题卡</h2><small>已提交 {{submittedCount}} / {{total}}</small></div><div class="answer-grid"><button v-for="(question,i) in items" :key="question.id" type="button" class="tile" :class="{draft: responses[question.id]?.some(v=>v.trim()), done: !!results[question.id]}" :aria-current="position===i ? 'true' : undefined" :aria-label="`第 ${i+1} 题，${results[question.id] ? '已提交' : responses[question.id]?.some(v=>v.trim()) ? '已选未提交' : '未答'}`" @click="jump(i)">{{i+1}}</button></div><p class="legend">白色：未答　灰色：已选未提交　黑色：已提交</p><button class="sheet-close" type="button" @click="sheetOpen=false">关闭</button></section></div></Teleport>
     <div v-if="source" class="source"><button class="plain" @click="source=null">关闭来源</button><h2>原文位置</h2><p v-if="source.chapter">{{source.chapter}}</p><p v-for="(loc,i) in source.sources" :key="i">{{locationText(loc)}}</p><button class="plain" @click="source=null;openEvidence()">核对提取原文</button></div>
     <div v-if="showingEvidence" class="source"><button class="plain" @click="showingEvidence=false">关闭原文</button><p>包含未归属内容 · 共 {{evidence.length}} 段</p><p v-for="warning in evidenceWarnings" :key="warning">{{warning}}</p><div v-for="id in evidenceImages" :key="id"><button v-if="!pictures[id]" class="plain" @click="picture(id)">查看文档原图 / 页面</button><img v-else :src="pictures[id]" alt="文档原图或页面"></div><article v-for="(b,i) in visibleEvidence" :key="i"><small>{{locationText(b.location)}}</small><p>{{b.text}}</p></article><button class="plain" :disabled="evidenceOffset===0" @click="evidenceOffset=Math.max(0,evidenceOffset-30)">上一页</button><button class="plain" :disabled="evidenceOffset+30>=evidence.length" @click="evidenceOffset+=30">下一页</button></div>
