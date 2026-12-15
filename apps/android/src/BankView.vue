@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import QuestionTable from './QuestionTable.vue'
+import { gradeAnswer, answerChoices, type Result } from './grading'
 import { auth, message, type OriginalQuestion } from './auth'
 const props=defineProps<{bankId:string}>()
 const items=ref<OriginalQuestion[]>([]), total=ref(0), error=ref(''), busy=ref(false)
@@ -10,11 +11,7 @@ const submittedCount=computed(()=>Object.keys(results.value).length)
 function jump(index:number) { position.value=index; sheetOpen.value=false }
 async function openSheet() { sheetOpen.value=true; await nextTick(); sheetTitle.value?.focus() }
 const responses=ref<Record<string,string[]>>({})
-type Result = 'correct'|'incorrect'|'ungraded'|'self-pending'|'self-correct'|'self-incorrect'
 const results=ref<Record<string,Result>>({})
-const informationalIssues = new Set(['题内填写的答案需核对', '无题号拆分待核对', 'PDF 阅读顺序待核对', '逐空提取的题内答案需核对'])
-function canSelfJudge(q:OriginalQuestion) { return q.type==='short_answer' && !!q.answer.trim() && q.issues.every(issue=>informationalIssues.has(issue)) }
-function answerChoices(q:OriginalQuestion) { return new Set(q.answer.normalize('NFKC').toUpperCase().replace(/[\s,、;]/g,'').split('')) }
 function optionState(q:OriginalQuestion, label:string) {
   if (!results.value[q.id] || !q.can_grade) return ''
   return answerChoices(q).has(label) ? 'correct-option' : responses.value[q.id]?.includes(label) ? 'incorrect-option' : ''
@@ -30,27 +27,7 @@ function fill(q:OriginalQuestion, index:number, event:Event) {
   values[index]=(event.target as HTMLInputElement).value
   responses.value[q.id]=values
 }
-function submit(q:OriginalQuestion) {
-  if (q.type==='short_answer') { results.value[q.id]=canSelfJudge(q) ? 'self-pending' : 'ungraded'; return }
-  if (!q.can_grade || !q.answer.trim()) { results.value[q.id]='ungraded'; return }
-  const values=responses.value[q.id] ?? []
-  const normalize=(value:string)=>value.trim()
-  const normalizeChoice=(value:string)=>value.normalize('NFKC').trim().toUpperCase()
-  const truth=(value:string)=>/^(对|正确|√|✓|TRUE|T)$/.test(normalizeChoice(value)) ? '对' :
-    /^(错|错误|×|✗|FALSE|F)$/.test(normalizeChoice(value)) ? '错' : normalizeChoice(value)
-  const choices=(value:string)=>[...normalizeChoice(value).replace(/[\s,、;]/g,'')].sort().join('')
-  let correct:boolean
-  if (q.blanks?.length) {
-    correct=q.blanks.every((blank,index)=>normalize(values[index] ?? '')===normalize(blank.answer))
-  } else if (q.type==='true_false') {
-    correct=truth(values[0] ?? '')===truth(q.answer)
-  } else if (q.type==='single_choice' || q.type==='multi_choice') {
-    correct=choices(values.join(''))===choices(q.answer)
-  } else {
-    correct=normalize(values[0] ?? '')===normalize(q.answer)
-  }
-  results.value[q.id]=correct ? 'correct' : 'incorrect'
-}
+function submit(q:OriginalQuestion) { results.value[q.id]=gradeAnswer(q, responses.value[q.id] ?? []) }
 const pictures=ref<Record<string,string>>({})
 const source=ref<OriginalQuestion|null>(null)
 const evidence=ref<{text:string;location:Record<string,unknown>}[]>([]), evidenceOffset=ref(0), showingEvidence=ref(false)
