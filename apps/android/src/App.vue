@@ -5,8 +5,19 @@ import ImportView from './ImportView.vue'
 import BankView from './BankView.vue'
 import shuffleIcon from '../../android-preview/ui/assets/shuffle.png'
 import layersIcon from '../../android-preview/ui/assets/layers.png'
-const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习')
-function openBank(id:string) { selectedBankTitle.value=banks.value?.find(bank=>bank.id===id)?.title ?? '题库练习'; selectedBank.value=id; page.value='练习方式' }
+const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习'), modeOrigin = ref('题库')
+async function openBank(id:string) {
+  const owner = session.value?.account.id
+  const title = banks.value?.find(bank=>bank.id===id)?.title
+  modeOrigin.value = page.value === '练习' ? '练习' : '题库'
+  selectedBank.value=id; selectedBankTitle.value=title ?? '题库练习'; page.value='练习方式'
+  if (!title && owner) {
+    try {
+      const rows=await auth.banks()
+      if (selectedBank.value===id && signedIn.value && session.value?.account.id===owner) selectedBankTitle.value=rows.find(bank=>bank.id===id)?.title ?? '题库练习'
+    } catch { /* The questions request still provides its own retry/error state. */ }
+  }
+}
 import { auth, message, type AuthError, type BankSummary, type Session } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
@@ -19,7 +30,8 @@ const navElement = ref<HTMLElement | null>(null)
 let navPointer: {id:number; startX:number; startY:number; position:number; dragged:boolean} | null = null
 let ignoreNavClickUntil = 0
 const activeTab = computed(() => {
-  if (page.value === '导入题目' || page.value === '练习方式') return 0
+  if (page.value === '练习方式') return modeOrigin.value === '练习' ? 1 : 0
+  if (page.value === '导入题目') return 0
   return Math.max(0, tabs.indexOf(page.value))
 })
 function navDown(event:PointerEvent) {
@@ -156,7 +168,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
   <div class="shell" :data-page="page">
     <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
     <template v-else>
-      <header v-if="page !== '题目'"><button v-if="(page === '导入题目' || page === '题目' || page === '练习方式')" class="import-back" type="button" aria-label="返回题库" @click="navigate('题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <header v-if="page !== '题目'"><button v-if="(page === '导入题目' || page === '题目' || page === '练习方式')" class="import-back" type="button" aria-label="返回题库" @click="navigate(page === '练习方式' ? modeOrigin : '题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
       <main :class="{ 'practice-main': page === '题目' }">
         <template v-if="page === '题库'">
           <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input v-model="bankQuery" type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
@@ -184,7 +196,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
         <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
         <output v-if="notice" class="feedback" role="status">{{ notice }}</output>
       </main>
-      <nav v-if="page !== '题目'" ref="navElement" aria-label="主导航" :data-dragging="navPosition !== null ? '' : undefined" @pointerdown="navDown" @pointermove="navMove" @pointerup="navEnd($event,true)" @pointercancel="navEnd($event,false)" @lostpointercapture="navEnd($event,false)"><span class="nav-glass" :style="{ transform: `translateX(${(navPosition ?? activeTab) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (tab === '题库' && ['导入题目','练习方式'].includes(page)) ? 'page' : undefined" @click="navClick($event,tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
+      <nav v-if="page !== '题目'" ref="navElement" aria-label="主导航" :data-dragging="navPosition !== null ? '' : undefined" @pointerdown="navDown" @pointermove="navMove" @pointerup="navEnd($event,true)" @pointercancel="navEnd($event,false)" @lostpointercapture="navEnd($event,false)"><span class="nav-glass" :style="{ transform: `translateX(${(navPosition ?? activeTab) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (page === '导入题目' && tab === '题库') || (page === '练习方式' && tab === modeOrigin) ? 'page' : undefined" @click="navClick($event,tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
     </template>
   </div>
 </template>
