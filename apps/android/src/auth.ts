@@ -6,7 +6,7 @@ export interface ImportJob { id: string; filename: string; mode: 'direct' | 'age
 export interface QuestionTable { rows: string[][]; blanks?: {row:number; column:number}[] }
 export interface OriginalQuestion { id: string; number: string; type: string; stem: string; practice_stem?: string; blanks?: {number:number;answer:string}[]; table?: QuestionTable; tables?: QuestionTable[]; options: {label:string;text:string;table?:QuestionTable}[]; answer:string; analysis:string; chapter:string; sources: Record<string,unknown>[]; images:string[]; issues:string[]; can_grade:boolean; source_attachment_id:string }
 export type PracticeMode = 'sequence'|'random'
-export interface PracticeScope { chapters:string[]; types:string[]; count:number }
+export interface PracticeScope { chapters:string[]; types:string[]; count:number; favorites_only?:boolean }
 export interface PracticeProgress { position:number; responses:Record<string,string[]>; submitted:string[]; self_judgments:Record<string,'self-correct'|'self-incorrect'> }
 export interface PracticeSession { id:string; bank_id:string; mode:PracticeMode; questions:OriginalQuestion[]; progress:PracticeProgress; version:number }
 export interface ImportUpload { request_id: string; filename: string; mode: ImportJob['mode']; data: string }
@@ -30,6 +30,12 @@ async function request(path: string, body?: unknown, area = 'auth/'): Promise<an
   return result
 }
 export const auth = {
+  async favorites(bank:string):Promise<{items:string[]}> {
+    return isTauri() ? invoke('document_request',{kind:'favorites',id:bank}) : request('banks/'+encodeURIComponent(bank)+'/favorites',undefined,'')
+  },
+  async favoriteSet(bank:string,question:string,favorite:boolean):Promise<{favorite:boolean}> {
+    return isTauri() ? invoke('document_request',{kind:'favorite_set',id:bank,asset:question,fields:{favorite}}) : request('banks/'+encodeURIComponent(bank)+'/favorites/'+encodeURIComponent(question),{favorite},'')
+  },
   async practiceLatest(bank:string,mode:PracticeMode='sequence'):Promise<PracticeSession> {
     return isTauri() ? invoke('document_request',{kind:'practice_latest',id:bank,mode}) : request('banks/'+encodeURIComponent(bank)+'/practice?mode='+mode,undefined,'')
   },

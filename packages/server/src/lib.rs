@@ -3,6 +3,7 @@
 // modules, static-file fallback, permissive CORS, AI configuration or MCP startup.
 pub mod auth;
 pub mod document;
+mod favorites;
 mod imports;
 mod library;
 mod practice;
@@ -58,6 +59,11 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                 .route(
                     "/api/v1/practice/{id}/save",
                     post(practice::save).layer(DefaultBodyLimit::max(512 * 1024)),
+                )
+                .route("/api/v1/banks/{id}/favorites", get(favorites::list))
+                .route(
+                    "/api/v1/banks/{id}/favorites/{question}",
+                    post(favorites::set),
                 )
                 .route("/api/v1/banks/{id}/questions", get(document::questions))
                 .route("/api/v1/banks/{id}/evidence", get(document::bank_evidence))
