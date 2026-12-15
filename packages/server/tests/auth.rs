@@ -482,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        9
+        10
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());
@@ -831,6 +831,83 @@ async fn practice_snapshot_resume_conflicts_and_idempotent_saves_are_private() {
         call(&app, "GET", &random_path, None, Some(a)).await.1["questions"],
         random["questions"]
     );
+    let second_login = login(&app, "practice-owner").await;
+    let second = second_login["token"].as_str().unwrap();
+    assert_eq!(
+        call(&app, "GET", &path_bank, None, Some(second)).await.1["writable"],
+        false
+    );
+    let takeover_path = format!("/api/v1/practice/{sid}/takeover");
+    let takeover = json!({"request_id":"12121212121212121212121212121212","version":1});
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &takeover_path,
+            Some(takeover.clone()),
+            Some(b)
+        )
+        .await
+        .0,
+        404
+    );
+    let (status, taken) = call(
+        &app,
+        "POST",
+        &takeover_path,
+        Some(takeover.clone()),
+        Some(second),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(taken["version"], 2);
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &takeover_path,
+            Some(takeover.clone()),
+            Some(second)
+        )
+        .await
+        .1,
+        taken
+    );
+    assert_eq!(
+        call(&app, "POST", &takeover_path, Some(takeover), Some(a))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(&app, "GET", &path_bank, None, Some(a)).await.1["writable"],
+        false
+    );
+    let next = json!({"request_id":"34343434343434343434343434343434","version":2,"progress":{"position":1,"responses":{qid:["A"]},"submitted":[qid]}});
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(next.clone()), Some(a))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(next), Some(second))
+            .await
+            .1["version"],
+        3
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &takeover_path,
+            Some(json!({"request_id":"12121212121212121212121212121212","version":1})),
+            Some(second)
+        )
+        .await
+        .1["current_version"],
+        3
+    );
 }
 
 #[test]
@@ -854,7 +931,12 @@ fn practice_migration_creates_consistent_backup_before_upgrade() {
     let backups: Vec<_> = std::fs::read_dir(directory.path())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v9-"))
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
         .collect();
     assert_eq!(backups.len(), 1);
     let backup = Connection::open(&backups[0]).unwrap();
@@ -877,7 +959,7 @@ fn practice_migration_creates_consistent_backup_before_upgrade() {
         upgraded
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        9
+        10
     );
 }
 
@@ -918,7 +1000,12 @@ fn random_mode_migration_preserves_sequence_session_and_backup() {
     let backup = std::fs::read_dir(directory.path())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v9-"))
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
         .unwrap();
     let backup = Connection::open(backup).unwrap();
     assert_eq!(
@@ -967,7 +1054,12 @@ fn chapter_scope_migration_preserves_existing_random_session() {
     let backup = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v9-"))
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
         .unwrap();
     let backup = Connection::open(backup).unwrap();
     assert_eq!(
@@ -1017,7 +1109,12 @@ fn favorites_migration_keeps_prior_scoped_session_and_backup() {
     let backup = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v9-"))
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
         .unwrap();
     let backup = Connection::open(backup).unwrap();
     assert_eq!(
@@ -1025,5 +1122,60 @@ fn favorites_migration_keeps_prior_scoped_session_and_backup() {
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
         8
+    );
+}
+
+#[test]
+fn writer_migration_preserves_v9_and_creates_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v9.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+        include_str!("../migrations/006_practice.sql"),
+        include_str!("../migrations/007_practice_mode.sql"),
+        include_str!("../migrations/008_practice_scope.sql"),
+        include_str!("../migrations/009_favorites.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('keep','keep','keep','hash',1)",[]).unwrap();
+    drop(db);
+    drop(AuthStore::open(&path).unwrap());
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
+        .unwrap();
+    let backup = Connection::open(backup).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        9
+    );
+    let upgraded = Connection::open(path).unwrap();
+    assert_eq!(
+        upgraded
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        10
+    );
+    assert_eq!(
+        upgraded
+            .query_row("SELECT username FROM accounts WHERE id='keep'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+        "keep"
     );
 }

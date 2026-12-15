@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import QuestionTable from './QuestionTable.vue'
 import { gradeAnswer, answerChoices, type Result } from './grading'
-import { auth, message, type OriginalQuestion, type PracticeProgress, type PracticeScope, type PracticeMode } from './auth'
+import { auth, message, type OriginalQuestion, type PracticeProgress, type PracticeScope, type PracticeMode, type PracticeSession } from './auth'
 const props=defineProps<{bankId:string;bankTitle:string;mode:'顺序练习'|'随机练习'|'章节练习'|'收藏练习';scope?:PracticeScope;order?:PracticeMode}>()
 const emit=defineEmits<{ back: [] }>()
 const items=ref<OriginalQuestion[]>([]), total=ref(0), error=ref(''), busy=ref(false)
@@ -17,6 +17,7 @@ const sessionId=ref(''), serverVersion=ref(0)
 const practiceMode=computed(()=>['章节练习','收藏练习'].includes(props.mode) ? (props.order ?? 'sequence') : props.mode==='随机练习' ? 'random' : 'sequence')
 function latestSession() { return props.scope ? auth.practiceFind(props.bankId,practiceMode.value,props.scope) : auth.practiceLatest(props.bankId,practiceMode.value) }
 const saveStatus=ref<'loading'|'saving'|'saved'|'error'|'conflict'>('loading')
+const takeoverConfirm=ref(false), takeoverBusy=ref(false), takeoverError=ref('')
 const selfJudgments=ref<Record<string,'self-correct'|'self-incorrect'>>({})
 const startRequestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
 let active=true, dirty=false, saving=false, saveTimer:ReturnType<typeof setTimeout>|undefined
@@ -49,9 +50,35 @@ async function flushSave() {
 }
 function retrySave() { if (saveStatus.value==='error') void flushSave() }
 function judge(q:OriginalQuestion, value:'self-correct'|'self-incorrect') { selfJudgments.value[q.id]=value; results.value[q.id]=value; scheduleSave(0) }
+function applySession(session:PracticeSession) {
+  sessionId.value=session.id; serverVersion.value=session.version
+  items.value=session.questions; total.value=session.questions.length
+  position.value=session.progress.position; responses.value=session.progress.responses
+  selfJudgments.value=session.progress.self_judgments ?? {}
+  results.value={}
+  const byId=new Map(session.questions.map(q=>[q.id,q]))
+  for (const id of session.progress.submitted) { const q=byId.get(id); if(q) results.value[id]=selfJudgments.value[id] ?? gradeAnswer(q,responses.value[id] ?? []) }
+  saveStatus.value=session.writable ? 'saved' : 'conflict'
+}
+async function takeOver() {
+  if (takeoverBusy.value || saving) return
+  takeoverBusy.value=true; takeoverError.value=''
+  try {
+    const latest=await latestSession()
+    if (!active) return
+    const taken=await auth.practiceTakeover(latest.id,{request_id:requestId(),version:latest.version})
+    if (!active) return
+    if (taken.current_version!==taken.version) throw {code:'VERSION_CONFLICT'}
+    clearTimeout(saveTimer); pending=null; dirty=false
+    applySession({...latest,version:taken.version,writable:true})
+    takeoverConfirm.value=false
+  } catch(e) {
+    if(active) takeoverError.value=(e as {code?:string}).code==='VERSION_CONFLICT' ? '其他设备刚更新了进度，请重试。' : '接管未确认，请检查网络后重试。'
+  } finally { if(active) takeoverBusy.value=false }
+}
 async function recheckForeground() {
   if (document.visibilityState!=='visible' || !sessionId.value || saving || dirty || pending || saveStatus.value!=='saved') return
-  try { const latest=await latestSession(); if (active && (latest.id!==sessionId.value || latest.version!==serverVersion.value)) saveStatus.value='conflict' } catch { /* Retry on the next save or foreground transition. */ }
+  try { const latest=await latestSession(); if (active && (latest.id!==sessionId.value || latest.version!==serverVersion.value || !latest.writable)) saveStatus.value='conflict' } catch { /* Retry on the next save or foreground transition. */ }
 }
 
 function optionState(q:OriginalQuestion, label:string) {
@@ -118,13 +145,7 @@ async function load() {
     try { session=await latestSession() }
     catch(e) { if ((e as {code?:string}).code!=='NOT_FOUND') throw e; session=await auth.practiceStart(props.bankId,startRequestId,practiceMode.value,props.scope) }
     if (!active) return
-    sessionId.value=session.id; serverVersion.value=session.version
-    items.value=session.questions; total.value=session.questions.length
-    position.value=session.progress.position; responses.value=session.progress.responses
-    selfJudgments.value=session.progress.self_judgments ?? {}
-    const byId=new Map(session.questions.map(q=>[q.id,q]))
-    for (const id of session.progress.submitted) { const q=byId.get(id); if(q) results.value[id]=selfJudgments.value[id] ?? gradeAnswer(q,responses.value[id] ?? []) }
-    saveStatus.value='saved'
+    applySession(session)
   } catch(e) {if(active){error.value=message(e);saveStatus.value='error'}} finally {if(active) busy.value=false}
 }
 async function picture(id:string) {
@@ -139,7 +160,12 @@ onUnmounted(()=>{active=false;clearTimeout(saveTimer);document.removeEventListen
     <header class="practice-header"><button class="back" type="button" aria-label="返回题库" @click="emit('back')">‹</button><h1>{{mode}}</h1><button class="sheet-trigger" type="button" :disabled="!items.length" @click="openSheet">答题卡</button></header>
     <div class="progress"><div><span>{{bankTitle}}</span><b>{{items.length ? position+1 : 0}} / {{total}}</b></div><div class="progress-track" role="progressbar" aria-label="练习进度" :aria-valuenow="items.length ? position+1 : 0" :aria-valuemax="total"><i :style="{width: total ? ((position+1)/total*100)+'%' : '0%'}"></i></div></div>
     <main class="question-scroll">
-      <p class="save-hint" role="status">{{saveStatus==='saved' ? '已保存至服务器' : saveStatus==='loading' ? '正在读取服务器进度…' : saveStatus==='saving' ? '正在保存…' : saveStatus==='conflict' ? '其他设备已更新进度，请返回后重新进入。' : '保存失败，点击重试。'}} <button v-if="saveStatus==='error' && sessionId" type="button" @click="retrySave">重试</button></p>
+      <p class="save-hint" role="status">{{saveStatus==='saved' ? '已保存至服务器' : saveStatus==='loading' ? '正在读取服务器进度…' : saveStatus==='saving' ? '正在保存…' : saveStatus==='conflict' ? '该进度正在其他设备使用，当前为只读。' : '保存失败，点击重试。'}} <button v-if="saveStatus==='error' && sessionId" type="button" @click="retrySave">重试</button></p>
+      <div v-if="saveStatus==='conflict'" class="save-hint">
+        <button v-if="!takeoverConfirm" type="button" @click="takeoverConfirm=true">接管练习</button>
+        <template v-else><p>接管将使用服务器进度，未保存的本机输入会丢失。</p><button type="button" :disabled="takeoverBusy" @click="takeOver">确认接管</button> <button type="button" :disabled="takeoverBusy" @click="takeoverConfirm=false">取消</button></template>
+        <p v-if="takeoverError" role="alert">{{takeoverError}}</p>
+      </div>
       <p v-if="error" role="alert">{{error}}</p><p v-if="favoriteError" role="alert">{{favoriteError}} <button type="button" @click="loadFavorites">重试</button></p>
       <article v-if="current" class="question-card"><template v-for="q in [current]" :key="q.id">
         <div class="question-top"><span class="tag">{{types[q.type] || q.type}}</span><button class="plain" type="button" @click="source=q">查看来源 ›</button></div>
