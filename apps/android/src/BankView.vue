@@ -86,7 +86,7 @@ onMounted(load)
         <div v-if="(q.blanks?.length || (!q.options.length && q.type!=='true_false')) && !results[q.id]" class="text-inputs"><label v-for="(blank,i) in q.blanks" :key="blank.number">空 {{blank.number}} <input :value="responses[q.id]?.[i] ?? ''" @input="fill(q,i,$event)" /></label><textarea v-if="!q.blanks?.length" aria-label="作答内容" :value="responses[q.id]?.[0] ?? ''" @input="fill(q,0,$event)"></textarea></div>
         <div v-if="results[q.id]" class="result-strip" role="status"><b>{{ results[q.id]==='correct' ? '回答正确' : results[q.id]==='incorrect' ? '回答错误' : results[q.id]==='self-correct' ? '自判正确' : results[q.id]==='self-incorrect' ? '自判错误' : results[q.id]==='self-pending' ? '请对照参考答案自行判断' : '本题暂不自动判分' }}</b><span>参考答案 <strong>{{q.answer || '待补充'}}</strong></span></div>
         <div v-if="results[q.id] && q.analysis" class="explanation"><h3>原解析</h3><p>{{q.analysis}}</p></div><QuestionTable v-if="results[q.id] && q.table" :table="{rows:q.table.rows}" />
-        <div v-if="results[q.id]==='self-pending'" class="self-judge"><button type="button" @click="results[q.id]='self-correct'">我答对了</button><button type="button" @click="results[q.id]='self-incorrect'">我答错了</button><span>也可暂不判断</span></div>
+        <div v-if="results[q.id]==='self-pending'" class="self-judge"><button type="button" @click="results[q.id]='self-correct'">我答对了</button><button type="button" @click="results[q.id]='self-incorrect'">我答错了</button></div>
       </template></article>
       <button v-if="items.length<total || error" class="plain" :disabled="busy" @click="load">{{busy?'加载中…':'继续加载'}}</button><p v-else-if="busy">加载中…</p>
     </main>
