@@ -182,9 +182,9 @@ impl AuthStore {
         let path = path.as_ref();
         let db = Connection::open(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (1..10).contains(&version) {
+        if (1..11).contains(&version) {
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            let backup = path.with_extension(format!("pre-v10-{stamp}.sqlite"));
+            let backup = path.with_extension(format!("pre-v11-{stamp}.sqlite"));
             db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
         }
         Self::with_clock(
@@ -205,7 +205,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 10 {
+        if version > 11 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -331,6 +331,17 @@ impl AuthStore {
             |r| r.get::<_, u32>(0),
         )?;
         db.prepare("SELECT writer_device FROM practice_sessions LIMIT 0")?;
+        if version < 11 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/011_bank_deletion.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=11",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT deleted_at FROM banks LIMIT 0")?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =
             password_hash(&random_id(32)).map_err(|_| "Password hasher unavailable")?;

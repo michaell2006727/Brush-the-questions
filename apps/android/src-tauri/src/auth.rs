@@ -249,6 +249,8 @@ pub async fn document_request(
         return Err(AuthError::new("INVALID_INPUT"));
     }
     let (route, body) = match kind.as_str() {
+        "bank_deletion_impact" => (format!("api/v1/banks/{id}/deletion-impact"), None),
+        "bank_delete" => (format!("api/v1/banks/{id}/delete"), Some(json!({}))),
         "practice_latest" => {
             let mode = mode.as_deref().unwrap_or("sequence");
             if !matches!(mode, "sequence" | "random") {
