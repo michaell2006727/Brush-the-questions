@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { auth, message, type OriginalQuestion, type PracticeMode, type PracticeScope } from './auth'
-const props=defineProps<{bankId:string;bankTitle:string;initialScope?:PracticeScope;initialMode?:PracticeMode}>()
+const props=defineProps<{bankId:string;bankTitle:string;initialScope?:PracticeScope;initialMode?:PracticeMode;favoritesOnly?:boolean}>()
 const emit=defineEmits<{back:[];start:[scope:PracticeScope,mode:PracticeMode]}>()
 const questions=ref<OriginalQuestion[]>([]), loading=ref(false), error=ref('')
 const selectedChapters=ref<string[]>([]),selectedTypes=ref<string[]>([]),order=ref<PracticeMode>('sequence'),count=ref(1)
@@ -16,12 +16,13 @@ async function load() {
   try {
     const rows:OriginalQuestion[]=[];let total=0
     do {const page=await auth.questions(props.bankId,rows.length); total=page.total;if(!page.items.length && rows.length<total) throw new Error('题目加载未完成');rows.push(...page.items)} while(rows.length<total)
-    questions.value=rows;selectedChapters.value=props.initialScope ? [...props.initialScope.chapters] : [...chapters.value];selectedTypes.value=props.initialScope ? [...props.initialScope.types] : [...types.value];count.value=props.initialScope?.count ?? (rows.length || 1);order.value=props.initialMode ?? 'sequence'
+    if (props.favoritesOnly) {const ids=new Set((await auth.favorites(props.bankId)).items);questions.value=rows.filter(q=>ids.has(q.id))} else questions.value=rows
+    const availableRows=questions.value;selectedChapters.value=props.initialScope ? [...props.initialScope.chapters] : [...chapters.value];selectedTypes.value=props.initialScope ? [...props.initialScope.types] : [...types.value];count.value=props.initialScope?.count ?? (availableRows.length || 1);order.value=props.initialMode ?? 'sequence'
   } catch(e){error.value=message(e)} finally{loading.value=false}
 }
 function start() {
   if(!selectedChapters.value.length || !selectedTypes.value.length || countError.value)return
-  emit('start',{chapters:[...selectedChapters.value],types:[...selectedTypes.value],count:count.value},order.value)
+  emit('start',{chapters:[...selectedChapters.value],types:[...selectedTypes.value],count:count.value,...(props.favoritesOnly ? {favorites_only:true} : {})},order.value)
 }
 onMounted(load)
 </script>
@@ -31,7 +32,7 @@ onMounted(load)
     <main class="config-scroll"><div class="panel bank"><b>{{bankTitle}}</b><small>题库</small></div>
       <p v-if="loading" role="status">正在加载题库…</p><p v-if="error" role="alert">{{error}} <button type="button" @click="load">重试</button></p>
       <template v-if="!loading && !error">
-        <section class="panel"><h2>章节</h2><small>选择本次练习包含的章节，可多选</small><div class="chapters"><label v-for="chapter in chapters" :key="chapter"><input v-model="selectedChapters" type="checkbox" :value="chapter">{{chapter || '未分类'}}</label></div><p v-if="!chapters.length">题库中没有可练习的题目。</p></section>
+        <section class="panel"><h2>章节</h2><small>选择本次练习包含的章节，可多选</small><div class="chapters"><label v-for="chapter in chapters" :key="chapter"><input v-model="selectedChapters" type="checkbox" :value="chapter">{{chapter || '未分类'}}</label></div><p v-if="!chapters.length">{{favoritesOnly ? '暂无收藏，先在题目页收藏后再练习。' : '题库中没有可练习的题目。'}}</p></section>
         <section class="panel"><h2>出题顺序</h2><small>设置本次练习的出题顺序</small><div class="chips"><label v-for="item in [{value:'sequence',label:'顺序'},{value:'random',label:'随机'}]" :key="item.value"><input v-model="order" type="radio" :value="item.value" name="order">{{item.label}}</label></div></section>
         <section class="panel"><h2>题型</h2><small>选择本次练习包含的题型，可多选</small><div class="chips"><label v-for="type in types" :key="type"><input v-model="selectedTypes" type="checkbox" :value="type">{{labels[type]}}</label></div></section>
         <section class="panel"><label class="count">练习题量<input v-model.number="count" type="number" min="1" max="2000" inputmode="numeric"></label><small>当前范围 {{available}} 题</small><p v-if="countError" class="error" role="alert">{{countError}}</p></section>

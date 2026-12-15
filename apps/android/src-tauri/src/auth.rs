@@ -256,6 +256,16 @@ pub async fn document_request(
             }
             (format!("api/v1/banks/{id}/practice?mode={mode}"), None)
         }
+        "favorites" => (format!("api/v1/banks/{id}/favorites"), None),
+        "favorite_set" => {
+            let question = asset
+                .filter(|s| valid(s))
+                .ok_or_else(|| AuthError::new("INVALID_INPUT"))?;
+            (
+                format!("api/v1/banks/{id}/favorites/{question}"),
+                Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+            )
+        }
         "practice_find" => (
             format!("api/v1/banks/{id}/practice/find"),
             Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),

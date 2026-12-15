@@ -47,6 +47,27 @@ pub(crate) struct Scope {
     chapters: Vec<String>,
     types: Vec<String>,
     count: usize,
+    #[serde(default, skip_serializing_if = "is_false")]
+    favorites_only: bool,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+fn favorite_ids(
+    db: &rusqlite::Connection,
+    owner: &str,
+    bank: &str,
+) -> Result<Vec<String>, AuthError> {
+    let mut stmt=db.prepare("SELECT question_id FROM question_favorites WHERE owner_id=?1 AND bank_id=?2 ORDER BY question_id").map_err(|_|AuthError::Internal)?;
+    let rows = stmt
+        .query_map(params![owner, bank], |r| r.get::<_, String>(0))
+        .map_err(|_| AuthError::Internal)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|_| AuthError::Internal)
+}
+fn effective_scope(base: &str, ids: &[String]) -> Result<String, AuthError> {
+    let bytes = serde_json::to_vec(&(base, ids)).map_err(|_| AuthError::Internal)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,27 +143,29 @@ pub(crate) async fn start(
     }
     let owner = account.id().to_owned();
     let mut scope = input.scope.clone();
-    let scope_key = match &mut scope {
+    let request_scope_key = match &mut scope {
         Some(value) => canonical_scope(value)?,
         None => String::new(),
     };
     tokio::task::spawn_blocking(move || {
         let mut db=store.db.lock().map_err(|_|AuthError::Internal)?;
         let tx=db.transaction().map_err(|_|AuthError::Internal)?;
-        let existing:Option<(String,String,String,String,i64,String,String)>=tx.query_row("SELECT id,bank_id,questions,state,version,mode,scope_key FROM practice_sessions WHERE owner_id=?1 AND request_id=?2",params![owner,input.request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|_|AuthError::Internal)?;
+        let existing:Option<(String,String,String,String,i64,String,String)>=tx.query_row("SELECT id,bank_id,questions,state,version,mode,request_scope_key FROM practice_sessions WHERE owner_id=?1 AND request_id=?2",params![owner,input.request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|_|AuthError::Internal)?;
         if let Some((id,old_bank,snapshot,state,version,old_mode,old_scope))=existing {
-            if old_bank!=bank || old_mode!=input.mode.as_str() || old_scope!=scope_key { return Err(AuthError::Conflict); }
+            if old_bank!=bank || old_mode!=input.mode.as_str() || old_scope!=request_scope_key { return Err(AuthError::Conflict); }
             return Ok(Json(session(&id,&old_bank,&snapshot,&state,version,&old_mode)?));
         }
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM banks WHERE id=?1 AND owner_id=?2)",params![bank,owner],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
         if !exists { return Err(AuthError::NotFound); }
+        let favorites=if scope.as_ref().is_some_and(|s|s.favorites_only) { Some(favorite_ids(&tx,&owner,&bank)?) } else {None};
+        let scope_key=match &favorites {Some(ids)=>effective_scope(&request_scope_key,ids)?,None=>request_scope_key.clone()};
         let mut questions={
             let mut stmt=tx.prepare("SELECT r.original_payload FROM bank_question_revisions r WHERE r.bank_id=?1 AND r.owner_id=?2 AND r.revision=(SELECT max(t.revision) FROM bank_question_revisions t WHERE t.bank_id=r.bank_id AND t.question_id=r.question_id) ORDER BY r.rowid").map_err(|_|AuthError::Internal)?;
             let rows=stmt.query_map(params![bank,owner],|r|r.get::<_,String>(0)).map_err(|_|AuthError::Internal)?;
             let mut questions=Vec::new(); for row in rows { questions.push(serde_json::from_str::<Value>(&row.map_err(|_|AuthError::Internal)?).map_err(|_|AuthError::Internal)?); } questions
         };
         if let Some(ref scope)=scope {
-            questions.retain(|q|scope.chapters.iter().any(|chapter|chapter==q["chapter"].as_str().unwrap_or("")) && scope.types.iter().any(|kind|Some(kind.as_str())==q["type"].as_str()));
+            questions.retain(|q|scope.chapters.iter().any(|chapter|chapter==q["chapter"].as_str().unwrap_or("")) && scope.types.iter().any(|kind|Some(kind.as_str())==q["type"].as_str()) && favorites.as_ref().is_none_or(|ids|q["id"].as_str().is_some_and(|id|ids.iter().any(|favorite|favorite==id))));
             if scope.count>questions.len() { return Err(AuthError::Invalid); }
         }
         if questions.is_empty() || questions.len()>2000 { return Err(AuthError::Invalid); }
@@ -150,7 +173,7 @@ pub(crate) async fn start(
         if let Some(ref scope)=scope { questions.truncate(scope.count); }
         let id=random_id(16); let snapshot=serde_json::to_string(&questions).map_err(|_|AuthError::Internal)?;
         let state=serde_json::to_string(&Progress{position:0,responses:HashMap::new(),submitted:Vec::new(),self_judgments:HashMap::new()}).map_err(|_|AuthError::Internal)?;
-        tx.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,mode,scope_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![id,owner,bank,input.request_id,snapshot,state,input.mode.as_str(),scope_key]).map_err(|_|AuthError::Internal)?;
+        tx.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,mode,scope_key,request_scope_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![id,owner,bank,input.request_id,snapshot,state,input.mode.as_str(),scope_key,request_scope_key]).map_err(|_|AuthError::Internal)?;
         tx.commit().map_err(|_|AuthError::Internal)?;
         Ok(Json(session(&id,&bank,&snapshot,&state,0,input.mode.as_str())?))
     }).await.map_err(|_|AuthError::Internal)?
@@ -187,6 +210,7 @@ pub(crate) async fn find(
     let owner = account.id().to_owned();
     tokio::task::spawn_blocking(move || {
         let db=store.db.lock().map_err(|_|AuthError::Internal)?;
+        let key=if input.scope.favorites_only {effective_scope(&key,&favorite_ids(&db,&owner,&bank)?)?}else{key};
         let row:Option<(String,String,String,i64)>=db.query_row("SELECT id,questions,state,version FROM practice_sessions WHERE owner_id=?1 AND bank_id=?2 AND mode=?3 AND scope_key=?4 ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![owner,bank,input.mode.as_str(),key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|_|AuthError::Internal)?;
         let (id,snapshot,state,version)=row.ok_or(AuthError::NotFound)?;
         Ok(Json(session(&id,&bank,&snapshot,&state,version,input.mode.as_str())?))
