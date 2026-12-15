@@ -482,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        7
+        8
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());
@@ -565,9 +565,9 @@ async fn practice_snapshot_resume_conflicts_and_idempotent_saves_are_private() {
     let attachment = "22222222222222222222222222222222";
     let db = Connection::open(&path).unwrap();
     db.execute("INSERT INTO bank_attachments(id,bank_id,owner_id,kind,media_type,content) VALUES(?1,?2,?3,'original','text/plain',x'41')",rusqlite::params![attachment,bank_id,owner_id]).unwrap();
-    db.execute("INSERT INTO bank_question_revisions(bank_id,owner_id,question_id,revision,original_payload,source_attachment_id,source_location) VALUES(?1,?2,?3,1,?4,?5,'{}')",rusqlite::params![bank_id,owner_id,qid,json!({"id":qid,"stem":"原题","answer":"A"}).to_string(),attachment]).unwrap();
+    db.execute("INSERT INTO bank_question_revisions(bank_id,owner_id,question_id,revision,original_payload,source_attachment_id,source_location) VALUES(?1,?2,?3,1,?4,?5,'{}')",rusqlite::params![bank_id,owner_id,qid,json!({"id":qid,"stem":"原题","answer":"A","chapter":"第一章","type":"single_choice"}).to_string(),attachment]).unwrap();
     let qid2 = "33333333333333333333333333333333";
-    db.execute("INSERT INTO bank_question_revisions(bank_id,owner_id,question_id,revision,original_payload,source_attachment_id,source_location) VALUES(?1,?2,?3,1,?4,?5,'{}')",rusqlite::params![bank_id,owner_id,qid2,json!({"id":qid2,"stem":"第二题","answer":"B"}).to_string(),attachment]).unwrap();
+    db.execute("INSERT INTO bank_question_revisions(bank_id,owner_id,question_id,revision,original_payload,source_attachment_id,source_location) VALUES(?1,?2,?3,1,?4,?5,'{}')",rusqlite::params![bank_id,owner_id,qid2,json!({"id":qid2,"stem":"第二题","answer":"B","chapter":"","type":"multi_choice"}).to_string(),attachment]).unwrap();
     drop(db);
     let path_bank = format!("/api/v1/banks/{bank_id}/practice");
     let request_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -658,6 +658,40 @@ async fn practice_snapshot_resume_conflicts_and_idempotent_saves_are_private() {
         409
     );
     assert_eq!(call(&app, "GET", &random_path, None, Some(b)).await.0, 404);
+    let scope = json!({"chapters":["第一章"],"types":["single_choice"],"count":1});
+    let scoped_request = "ffffffffffffffffffffffffffffffff";
+    let (status, scoped) = call(
+        &app,
+        "POST",
+        &path_bank,
+        Some(json!({"request_id":scoped_request,"mode":"sequence","scope":scope})),
+        Some(a),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(scoped["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(scoped["questions"][0]["id"], qid);
+    let (_,uncategorized)=call(&app,"POST",&path_bank,Some(json!({"request_id":"88888888888888888888888888888888","mode":"random","scope":{"chapters":[""],"types":["multi_choice"],"count":1}})),Some(a)).await;
+    assert_eq!(uncategorized["questions"][0]["id"], qid2);
+    let find_path = format!("{path_bank}/find");
+    let find = json!({"mode":"sequence","scope":scope});
+    assert_eq!(
+        call(&app, "POST", &find_path, Some(find.clone()), Some(a))
+            .await
+            .1["id"],
+        scoped["id"]
+    );
+    assert_eq!(
+        call(&app, "POST", &find_path, Some(find.clone()), Some(b))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(call(&app,"POST",&path_bank,Some(json!({"request_id":"99999999999999999999999999999999","mode":"sequence","scope":{"chapters":["第一章"],"types":["single_choice"],"count":2}})),Some(a)).await.0,400);
+    assert_eq!(
+        call(&app, "GET", &path_bank, None, Some(a)).await.1["id"],
+        created["id"]
+    );
     let sid = created["id"].as_str().unwrap();
     let save_path = format!("/api/v1/practice/{sid}/save");
     let first = json!({"request_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","version":0,"progress":{"position":0,"responses":{qid:["A"]},"submitted":[qid]}});
@@ -700,6 +734,10 @@ async fn practice_snapshot_resume_conflicts_and_idempotent_saves_are_private() {
     assert_eq!(resumed["version"], 1);
     assert_eq!(resumed["progress"]["responses"][qid], json!(["A"]));
     assert_eq!(
+        call(&app, "POST", &find_path, Some(find), Some(a)).await.1["id"],
+        scoped["id"]
+    );
+    assert_eq!(
         call(&app, "GET", &random_path, None, Some(a)).await.1["questions"],
         random["questions"]
     );
@@ -726,7 +764,7 @@ fn practice_migration_creates_consistent_backup_before_upgrade() {
     let backups: Vec<_> = std::fs::read_dir(directory.path())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v7-"))
+        .filter(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v8-"))
         .collect();
     assert_eq!(backups.len(), 1);
     let backup = Connection::open(&backups[0]).unwrap();
@@ -749,7 +787,7 @@ fn practice_migration_creates_consistent_backup_before_upgrade() {
         upgraded
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        7
+        8
     );
 }
 
@@ -790,7 +828,7 @@ fn random_mode_migration_preserves_sequence_session_and_backup() {
     let backup = std::fs::read_dir(directory.path())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v7-"))
+        .find(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v8-"))
         .unwrap();
     let backup = Connection::open(backup).unwrap();
     assert_eq!(
@@ -798,5 +836,54 @@ fn random_mode_migration_preserves_sequence_session_and_backup() {
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
         6
+    );
+}
+
+#[test]
+fn chapter_scope_migration_preserves_existing_random_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prior.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+        include_str!("../migrations/006_practice.sql"),
+        include_str!("../migrations/007_practice_mode.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('owner','owner','owner','hash',1)",[]).unwrap();
+    db.execute(
+        "INSERT INTO banks(id,owner_id,title,created_at) VALUES('bank','owner','题库',1)",
+        [],
+    )
+    .unwrap();
+    db.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,version,mode) VALUES('session','owner','bank','request','[{\"id\":\"q\"}]','{\"position\":0,\"responses\":{},\"submitted\":[]}',3,'random')",[]).unwrap();
+    drop(db);
+    let store = AuthStore::open(&path).unwrap();
+    drop(store);
+    let upgraded = Connection::open(&path).unwrap();
+    let row: (String, String, i64) = upgraded
+        .query_row(
+            "SELECT mode,scope_key,version FROM practice_sessions WHERE id='session'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("random".into(), "".into(), 3));
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v8-"))
+        .unwrap();
+    let backup = Connection::open(backup).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        7
     );
 }

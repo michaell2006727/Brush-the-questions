@@ -256,6 +256,10 @@ pub async fn document_request(
             }
             (format!("api/v1/banks/{id}/practice?mode={mode}"), None)
         }
+        "practice_find" => (
+            format!("api/v1/banks/{id}/practice/find"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
         "practice_start" => (
             format!("api/v1/banks/{id}/practice"),
             Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),

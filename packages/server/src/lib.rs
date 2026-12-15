@@ -47,7 +47,13 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                 .route("/api/v1/imports/{id}/evidence", get(document::evidence))
                 .route(
                     "/api/v1/banks/{id}/practice",
-                    get(practice::latest).post(practice::start),
+                    get(practice::latest)
+                        .post(practice::start)
+                        .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+                )
+                .route(
+                    "/api/v1/banks/{id}/practice/find",
+                    post(practice::find).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
                 )
                 .route(
                     "/api/v1/practice/{id}/save",
