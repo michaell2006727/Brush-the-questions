@@ -10,7 +10,15 @@ const submittedCount=computed(()=>Object.keys(results.value).length)
 function jump(index:number) { position.value=index; sheetOpen.value=false }
 async function openSheet() { sheetOpen.value=true; await nextTick(); sheetTitle.value?.focus() }
 const responses=ref<Record<string,string[]>>({})
-const results=ref<Record<string,'correct'|'incorrect'|'ungraded'>>({})
+type Result = 'correct'|'incorrect'|'ungraded'|'self-pending'|'self-correct'|'self-incorrect'
+const results=ref<Record<string,Result>>({})
+const informationalIssues = new Set(['题内填写的答案需核对', '无题号拆分待核对', 'PDF 阅读顺序待核对', '逐空提取的题内答案需核对'])
+function canSelfJudge(q:OriginalQuestion) { return q.type==='short_answer' && !!q.answer.trim() && q.issues.every(issue=>informationalIssues.has(issue)) }
+function answerChoices(q:OriginalQuestion) { return new Set(q.answer.normalize('NFKC').toUpperCase().replace(/[\s,、;]/g,'').split('')) }
+function optionState(q:OriginalQuestion, label:string) {
+  if (!results.value[q.id] || !q.can_grade) return ''
+  return answerChoices(q).has(label) ? 'correct-option' : responses.value[q.id]?.includes(label) ? 'incorrect-option' : ''
+}
 function selected(q:OriginalQuestion, value:string) {
   const previous=responses.value[q.id] ?? []
   responses.value[q.id]=q.type === 'multi_choice'
@@ -23,12 +31,14 @@ function fill(q:OriginalQuestion, index:number, event:Event) {
   responses.value[q.id]=values
 }
 function submit(q:OriginalQuestion) {
-  if (!q.can_grade) { results.value[q.id]='ungraded'; return }
+  if (q.type==='short_answer') { results.value[q.id]=canSelfJudge(q) ? 'self-pending' : 'ungraded'; return }
+  if (!q.can_grade || !q.answer.trim()) { results.value[q.id]='ungraded'; return }
   const values=responses.value[q.id] ?? []
-  const normalize=(value:string)=>value.normalize('NFKC').trim().toUpperCase()
-  const truth=(value:string)=>/^(对|正确|√|✓|TRUE|T)$/.test(normalize(value)) ? '对' :
-    /^(错|错误|×|✗|FALSE|F)$/.test(normalize(value)) ? '错' : normalize(value)
-  const choices=(value:string)=>[...normalize(value).replace(/[\s,、;]/g,'')].sort().join('')
+  const normalize=(value:string)=>value.trim()
+  const normalizeChoice=(value:string)=>value.normalize('NFKC').trim().toUpperCase()
+  const truth=(value:string)=>/^(对|正确|√|✓|TRUE|T)$/.test(normalizeChoice(value)) ? '对' :
+    /^(错|错误|×|✗|FALSE|F)$/.test(normalizeChoice(value)) ? '错' : normalizeChoice(value)
+  const choices=(value:string)=>[...normalizeChoice(value).replace(/[\s,、;]/g,'')].sort().join('')
   let correct:boolean
   if (q.blanks?.length) {
     correct=q.blanks.every((blank,index)=>normalize(values[index] ?? '')===normalize(blank.answer))
@@ -85,8 +95,7 @@ onMounted(load)
       <QuestionTable v-if="q.table?.blanks?.length" :table="q.table" />
       <QuestionTable v-for="(table, index) in q.tables" :key="index" :table="table" />
       <template v-for="(option, index) in q.options" :key="index">
-        <div v-if="option.table"><p>{{option.label}}.</p><QuestionTable :table="option.table" /></div>
-        <p v-else>{{option.label}}. {{option.text}}</p>
+        <div class="option-card" :class="optionState(q,option.label)"><p>{{option.label}}. {{option.text}}</p><QuestionTable v-if="option.table" :table="option.table" /></div>
       </template>
       <fieldset v-if="!results[q.id]">
         <legend>作答</legend>
@@ -100,9 +109,10 @@ onMounted(load)
         <input v-else aria-label="作答内容" :value="responses[q.id]?.[0] ?? ''" @input="fill(q,0,$event)" />
         <button type="button" :disabled="!responses[q.id]?.some(value=>value.trim())" @click="submit(q)">提交答案</button>
       </fieldset>
-      <p v-else role="status">{{ results[q.id]==='correct' ? '回答正确' : results[q.id]==='incorrect' ? '回答错误' : '本题暂不自动判分' }}</p>
+      <p v-else role="status">{{ results[q.id]==='correct' ? '回答正确' : results[q.id]==='incorrect' ? '回答错误' : results[q.id]==='self-correct' ? '自判正确' : results[q.id]==='self-incorrect' ? '自判错误' : results[q.id]==='self-pending' ? '请对照参考答案自行判断' : '本题暂不自动判分' }}</p>
       <div v-if="q.issues.length" class="issues"><strong>需核对</strong><p v-for="issue in q.issues" :key="issue">{{issue}}</p></div>
       <details v-if="results[q.id]" open><summary>已有答案与原解析</summary><p>答案：{{q.answer || '待补充'}}</p><p v-if="q.analysis">原解析：{{q.analysis}}</p><QuestionTable v-if="q.table" :table="{rows:q.table.rows}" /></details>
+      <div v-if="results[q.id]==='self-pending'" class="self-judge"><button type="button" @click="results[q.id]='self-correct'">我答对了</button><button type="button" @click="results[q.id]='self-incorrect'">我答错了</button><span>也可暂不判断</span></div>
       <button class="light-button" @click="source=q">查看来源</button>
       <div v-for="id in q.images" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看原图 / 页面</button><img v-else :src="pictures[id]" alt="原文图片或页面" loading="lazy"></div>
     </template></article>
@@ -120,4 +130,8 @@ fieldset{display:flex;flex-wrap:wrap;gap:8px} fieldset button[aria-pressed=true]
 
 <style scoped>
 .practice-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.save-hint{font-size:12px;color:#737780;margin:6px 0 12px!important}.practice-dock{display:flex;gap:8px;padding:10px 0}.practice-dock button,.sheet-close{flex:1;min-height:44px;border:0;border-radius:999px;background:#242527;color:#fff;font-weight:700}.practice-dock button:disabled{background:#e1e3e7;color:#606269}.sheet-backdrop{position:fixed;inset:0;background:#13151a55;z-index:10;display:flex;align-items:flex-end;justify-content:center;animation:fade-in .18s ease-out}.answer-sheet{width:min(100%,460px);max-height:85dvh;overflow:auto;background:#fafbfc;border-radius:24px 24px 0 0;padding:9px 17px calc(16px + env(safe-area-inset-bottom));animation:sheet-in .19s ease-out}.answer-sheet h2{margin:0}.handle{width:38px;height:4px;margin:0 auto 13px;border-radius:10px;background:#c9cad1}.answer-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:14px}.tile{border-radius:8px;aspect-ratio:1;border:1px solid #bfc1c9;background:#fff;color:#171717;font-weight:700}.tile.draft{background:#d9dbe1}.tile.done{background:#242527;color:white;border-color:#242527}.tile[aria-current]{outline:2px solid #626773;outline-offset:2px}.legend{font-size:12px;text-align:center;margin:14px 0!important}.sheet-close{width:100%}@keyframes fade-in{from{opacity:0}}@keyframes sheet-in{from{transform:translateY(22px);opacity:.65}}@media(prefers-reduced-motion:reduce){.sheet-backdrop,.answer-sheet{animation:none}}
+</style>
+
+<style scoped>
+.option-card{border:1px solid #d5d7df;border-radius:10px;padding:9px 11px;background:#fff}.option-card.correct-option{background:#e4f5e5;border-color:#bfe0c1}.option-card.incorrect-option{background:#fbe8e8;border-color:#edc6ca}.self-judge{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.self-judge span{color:#666;font-size:13px}
 </style>
