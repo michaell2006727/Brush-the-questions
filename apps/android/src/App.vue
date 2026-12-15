@@ -5,6 +5,7 @@ import ImportView from './ImportView.vue'
 import BankView from './BankView.vue'
 import shuffleIcon from '../../android-preview/ui/assets/shuffle.png'
 import layersIcon from '../../android-preview/ui/assets/layers.png'
+const bankView=ref<{closeOverlay:()=>boolean}|null>(null)
 const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习'), modeOrigin = ref('题库')
 async function openBank(id:string) {
   const owner = session.value?.account.id
@@ -157,6 +158,8 @@ onMounted(() => {
   if (isTauri()) void onBackButtonPress(({ canGoBack }) => {
     if (busy.value) return
     if (loginVisible.value) cancel()
+    else if (page.value === '题目') { if (!bankView.value?.closeOverlay()) page.value='练习方式' }
+    else if (page.value === '练习方式') navigate(modeOrigin.value)
     else if (page.value !== '题库') page.value = '题库'
     else if (canGoBack) history.back()
     else void invoke('auth_exit').catch(() => {})
@@ -189,7 +192,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
         </section>
         <ImportView v-else-if="page === '导入题目' && session" :key="session.account.id" @open-bank="openBank" />
         <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary">顺序练习</div><div class="mode-grid"><button class="mode selected" type="button" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['顺序']"/></svg><b>顺序练习</b></button><button v-for="mode in laterModes" :key="mode.name" class="mode" type="button" disabled><img v-if="mode.image" class="icon" :src="mode.image" alt=""><svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[mode.icon!]"/></svg><b>{{mode.name}}</b><small>后续开放</small></button></div><button class="primary" type="button" @click="page='题目'">开始练习</button></section>
-        <BankView v-else-if="page === '题目' && selectedBank && signedIn" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" @back="page='练习方式'" />
+        <BankView v-else-if="page === '题目' && selectedBank && signedIn" ref="bankView" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" @back="page='练习方式'" />
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
         <section v-else-if="page === '错题'" class="wrong-home"><label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input type="search" aria-label="搜索错题" placeholder="搜索错题" disabled></label><div class="segments"><button type="button" disabled>全部</button><button type="button" disabled>待巩固</button><button type="button" disabled>接近掌握</button></div><section class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['错题']"/></svg><h2>错题功能尚未开放</h2><p>错题记录与重练将在后续版本接入。</p></section></section>
         <section v-else-if="page === '我的'" class="profile-home"><div class="profile-account"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['我的']"/></svg><div><b>个人学习空间</b><small>{{session?.account.username}} · 已登录</small></div></div><div class="profile-stats"><h2>学习统计</h2><p>练习统计将在后续版本开放。</p></div><h2 class="section-title">学习记录</h2><div class="profile-panel"><button disabled>练习记录 <small>后续开放</small></button><button disabled>模考记录 <small>后续开放</small></button></div><h2 class="section-title">学习设置</h2><div class="profile-panel"><button disabled>错题设置 <small>后续开放</small></button></div><h2 class="section-title">数据与连接</h2><div class="profile-panel"><button disabled>服务状态 <small>后续开放</small></button><button disabled>备份与恢复 <small>后续开放</small></button></div><h2 class="section-title">应用</h2><div class="profile-panel"><button disabled>关于与更新 <small>后续开放</small></button><button type="button" :disabled="busy" @click="logout">{{busy ? '请稍候…' : '退出登录'}} <span>›</span></button></div></section>
