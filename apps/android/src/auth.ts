@@ -6,6 +6,7 @@ export interface ImportJob { id: string; filename: string; mode: 'direct' | 'age
 export interface QuestionTable { rows: string[][]; blanks?: {row:number; column:number}[] }
 export interface OriginalQuestion { id: string; number: string; type: string; stem: string; practice_stem?: string; blanks?: {number:number;answer:string}[]; table?: QuestionTable; tables?: QuestionTable[]; options: {label:string;text:string;table?:QuestionTable}[]; answer:string; analysis:string; chapter:string; sources: Record<string,unknown>[]; images:string[]; issues:string[]; can_grade:boolean; source_attachment_id:string }
 export type PracticeMode = 'sequence'|'random'
+export interface PracticeScope { chapters:string[]; types:string[]; count:number }
 export interface PracticeProgress { position:number; responses:Record<string,string[]>; submitted:string[]; self_judgments:Record<string,'self-correct'|'self-incorrect'> }
 export interface PracticeSession { id:string; bank_id:string; mode:PracticeMode; questions:OriginalQuestion[]; progress:PracticeProgress; version:number }
 export interface ImportUpload { request_id: string; filename: string; mode: ImportJob['mode']; data: string }
@@ -32,8 +33,12 @@ export const auth = {
   async practiceLatest(bank:string,mode:PracticeMode='sequence'):Promise<PracticeSession> {
     return isTauri() ? invoke('document_request',{kind:'practice_latest',id:bank,mode}) : request('banks/'+encodeURIComponent(bank)+'/practice?mode='+mode,undefined,'')
   },
-  async practiceStart(bank:string,request_id:string,mode:PracticeMode='sequence'):Promise<PracticeSession> {
-    return isTauri() ? invoke('document_request',{kind:'practice_start',id:bank,fields:{request_id,mode}}) : request('banks/'+encodeURIComponent(bank)+'/practice',{request_id,mode},'')
+  async practiceFind(bank:string,mode:PracticeMode,scope:PracticeScope):Promise<PracticeSession> {
+    return isTauri() ? invoke('document_request',{kind:'practice_find',id:bank,fields:{mode,scope}}) : request('banks/'+encodeURIComponent(bank)+'/practice/find',{mode,scope},'')
+  },
+  async practiceStart(bank:string,request_id:string,mode:PracticeMode='sequence',scope?:PracticeScope):Promise<PracticeSession> {
+    const fields={request_id,mode,...(scope ? {scope} : {})}
+    return isTauri() ? invoke('document_request',{kind:'practice_start',id:bank,fields}) : request('banks/'+encodeURIComponent(bank)+'/practice',fields,'')
   },
   async practiceSave(id:string,fields:{request_id:string;version:number;progress:PracticeProgress}):Promise<{version:number;current_version:number}> {
     return isTauri() ? invoke('document_request',{kind:'practice_save',id,fields}) : request('practice/'+encodeURIComponent(id)+'/save',fields,'')

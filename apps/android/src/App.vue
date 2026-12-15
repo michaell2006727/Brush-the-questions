@@ -3,16 +3,19 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AccountView from './AccountView.vue'
 import ImportView from './ImportView.vue'
 import BankView from './BankView.vue'
+import PracticeConfig from './PracticeConfig.vue'
 import shuffleIcon from '../../android-preview/ui/assets/shuffle.png'
 import layersIcon from '../../android-preview/ui/assets/layers.png'
 const bankView=ref<{closeOverlay:()=>boolean}|null>(null)
 const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习'), modeOrigin = ref('题库')
-const selectedMode=ref<'顺序练习'|'随机练习'>('顺序练习')
+const selectedMode=ref<'顺序练习'|'随机练习'|'章节练习'>('顺序练习')
+const practiceScope=ref<PracticeScope|undefined>(), practiceOrder=ref<PracticeMode>('sequence')
+function startScoped(scope:PracticeScope,mode:PracticeMode) { practiceScope.value=scope; practiceOrder.value=mode; page.value='题目' }
 async function openBank(id:string) {
   const owner = session.value?.account.id
   const title = banks.value?.find(bank=>bank.id===id)?.title
   modeOrigin.value = page.value === '练习' ? '练习' : '题库'
-  selectedMode.value='顺序练习'; selectedBank.value=id; selectedBankTitle.value=title ?? '题库练习'; page.value='练习方式'
+  selectedMode.value='顺序练习'; practiceScope.value=undefined; selectedBank.value=id; selectedBankTitle.value=title ?? '题库练习'; page.value='练习方式'
   if (!title && owner) {
     try {
       const rows=await auth.banks()
@@ -20,7 +23,7 @@ async function openBank(id:string) {
     } catch { /* The questions request still provides its own retry/error state. */ }
   }
 }
-import { auth, message, type AuthError, type BankSummary, type Session } from './auth'
+import { auth, message, type AuthError, type BankSummary, type Session, type PracticeScope, type PracticeMode } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
 const page = ref('题库'), previousPage = ref('题库'), pendingTarget = ref('题库')
@@ -159,7 +162,8 @@ onMounted(() => {
   if (isTauri()) void onBackButtonPress(({ canGoBack }) => {
     if (busy.value) return
     if (loginVisible.value) cancel()
-    else if (page.value === '题目') { if (!bankView.value?.closeOverlay()) page.value='练习方式' }
+    else if (page.value === '题目') { if (!bankView.value?.closeOverlay()) page.value=selectedMode.value==='章节练习' ? '练习设置' : '练习方式' }
+    else if (page.value === '练习设置') page.value='练习方式'
     else if (page.value === '练习方式') navigate(modeOrigin.value)
     else if (page.value !== '题库') page.value = '题库'
     else if (canGoBack) history.back()
@@ -172,8 +176,8 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
   <div class="shell" :data-page="page">
     <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
     <template v-else>
-      <header v-if="page !== '题目'"><button v-if="(page === '导入题目' || page === '题目' || page === '练习方式')" class="import-back" type="button" aria-label="返回题库" @click="navigate(page === '练习方式' ? modeOrigin : '题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
-      <main :class="{ 'practice-main': page === '题目' }">
+      <header v-if="page !== '题目' && page !== '练习设置'"><button v-if="(page === '导入题目' || page === '题目' || page === '练习方式')" class="import-back" type="button" aria-label="返回题库" @click="navigate(page === '练习方式' ? modeOrigin : '题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <main :class="{ 'practice-main': page === '题目' || page === '练习设置' }">
         <template v-if="page === '题库'">
           <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input v-model="bankQuery" type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
           <div class="count-strip"><b>我的题库<span v-if="signedIn && banks"> · {{ banks.length }} 个</span></b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
@@ -192,15 +196,16 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
           <section v-else class="empty"><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </section>
         <ImportView v-else-if="page === '导入题目' && session" :key="session.account.id" @open-bank="openBank" />
-        <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary">{{selectedMode}}</div><div class="mode-grid"><button class="mode" :class="{selected:selectedMode==='顺序练习'}" type="button" :aria-pressed="selectedMode==='顺序练习'" @click="selectedMode='顺序练习'"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['顺序']"/></svg><b>顺序练习</b></button><button v-for="mode in laterModes" :key="mode.name" class="mode" :class="{selected:selectedMode===mode.name}" type="button" :disabled="mode.name!=='随机练习'" :aria-pressed="mode.name==='随机练习' ? selectedMode===mode.name : undefined" @click="mode.name==='随机练习' && (selectedMode='随机练习')"><img v-if="mode.image" class="icon" :src="mode.image" alt=""><svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[mode.icon!]"/></svg><b>{{mode.name}}</b><small v-if="mode.name!=='随机练习'">后续开放</small></button></div><button class="primary" type="button" @click="page='题目'">开始练习</button></section>
-        <BankView v-else-if="page === '题目' && selectedBank && signedIn" ref="bankView" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" :mode="selectedMode" @back="page='练习方式'" />
+        <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary">{{selectedMode}}</div><div class="mode-grid"><button class="mode" :class="{selected:selectedMode==='顺序练习'}" type="button" :aria-pressed="selectedMode==='顺序练习'" @click="selectedMode='顺序练习'"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['顺序']"/></svg><b>顺序练习</b></button><button v-for="mode in laterModes" :key="mode.name" class="mode" :class="{selected:selectedMode===mode.name}" type="button" :disabled="!['随机练习','章节练习'].includes(mode.name)" :aria-pressed="['随机练习','章节练习'].includes(mode.name) ? selectedMode===mode.name : undefined" @click="mode.name==='随机练习' ? selectedMode='随机练习' : mode.name==='章节练习' ? selectedMode='章节练习' : null"><img v-if="mode.image" class="icon" :src="mode.image" alt=""><svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[mode.icon!]"/></svg><b>{{mode.name}}</b><small v-if="!['随机练习','章节练习'].includes(mode.name)">后续开放</small></button></div><button class="primary" type="button" @click="page=selectedMode==='章节练习' ? '练习设置' : '题目'">开始练习</button></section>
+        <PracticeConfig v-else-if="page === '练习设置' && selectedBank && signedIn" :bank-id="selectedBank" :bank-title="selectedBankTitle" :initial-scope="practiceScope" :initial-mode="practiceOrder" @back="page='练习方式'" @start="startScoped" />
+        <BankView v-else-if="page === '题目' && selectedBank && signedIn" ref="bankView" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" :mode="selectedMode" :scope="selectedMode==='章节练习' ? practiceScope : undefined" :order="practiceOrder" @back="page=selectedMode==='章节练习' ? '练习设置' : '练习方式'" />
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
         <section v-else-if="page === '错题'" class="wrong-home"><label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input type="search" aria-label="搜索错题" placeholder="搜索错题" disabled></label><div class="segments"><button type="button" disabled>全部</button><button type="button" disabled>待巩固</button><button type="button" disabled>接近掌握</button></div><section class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['错题']"/></svg><h2>错题功能尚未开放</h2><p>错题记录与重练将在后续版本接入。</p></section></section>
         <section v-else-if="page === '我的'" class="profile-home"><div class="profile-account"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['我的']"/></svg><div><b>个人学习空间</b><small>{{session?.account.username}} · 已登录</small></div></div><div class="profile-stats"><h2>学习统计</h2><p>练习统计将在后续版本开放。</p></div><h2 class="section-title">学习记录</h2><div class="profile-panel"><button disabled>练习记录 <small>后续开放</small></button><button disabled>模考记录 <small>后续开放</small></button></div><h2 class="section-title">学习设置</h2><div class="profile-panel"><button disabled>错题设置 <small>后续开放</small></button></div><h2 class="section-title">数据与连接</h2><div class="profile-panel"><button disabled>服务状态 <small>后续开放</small></button><button disabled>备份与恢复 <small>后续开放</small></button></div><h2 class="section-title">应用</h2><div class="profile-panel"><button disabled>关于与更新 <small>后续开放</small></button><button type="button" :disabled="busy" @click="logout">{{busy ? '请稍候…' : '退出登录'}} <span>›</span></button></div></section>
         <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
         <output v-if="notice" class="feedback" role="status">{{ notice }}</output>
       </main>
-      <nav v-if="page !== '题目'" ref="navElement" aria-label="主导航" :data-dragging="navPosition !== null ? '' : undefined" @pointerdown="navDown" @pointermove="navMove" @pointerup="navEnd($event,true)" @pointercancel="navEnd($event,false)" @lostpointercapture="navEnd($event,false)"><span class="nav-glass" :style="{ transform: `translateX(${(navPosition ?? activeTab) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (page === '导入题目' && tab === '题库') || (page === '练习方式' && tab === modeOrigin) ? 'page' : undefined" @click="navClick($event,tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
+      <nav v-if="page !== '题目' && page !== '练习设置'" ref="navElement" aria-label="主导航" :data-dragging="navPosition !== null ? '' : undefined" @pointerdown="navDown" @pointermove="navMove" @pointerup="navEnd($event,true)" @pointercancel="navEnd($event,false)" @lostpointercapture="navEnd($event,false)"><span class="nav-glass" :style="{ transform: `translateX(${(navPosition ?? activeTab) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (page === '导入题目' && tab === '题库') || (page === '练习方式' && tab === modeOrigin) ? 'page' : undefined" @click="navClick($event,tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
     </template>
   </div>
 </template>
