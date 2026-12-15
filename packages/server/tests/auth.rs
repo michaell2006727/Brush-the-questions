@@ -482,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        5
+        6
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());
@@ -538,4 +538,170 @@ async fn upstream_and_future_private_routes_remain_unmounted_in_the_real_app() {
             assert_eq!(response.status(), 404);
         }
     }
+}
+
+#[tokio::test]
+async fn practice_snapshot_resume_conflicts_and_idempotent_saves_are_private() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("practice.sqlite");
+    let app = authenticated_app(AuthStore::open(&path).unwrap());
+    let owner = register(&app, "practice-owner").await;
+    register(&app, "practice-other").await;
+    let login_a = login(&app, "practice-owner").await;
+    let login_b = login(&app, "practice-other").await;
+    let a = login_a["token"].as_str().unwrap();
+    let b = login_b["token"].as_str().unwrap();
+    let (_, bank) = call(
+        &app,
+        "POST",
+        "/api/v1/banks",
+        Some(json!({"title":"练习题库"})),
+        Some(a),
+    )
+    .await;
+    let bank_id = bank["id"].as_str().unwrap();
+    let owner_id = owner["id"].as_str().unwrap();
+    let qid = "11111111111111111111111111111111";
+    let attachment = "22222222222222222222222222222222";
+    let db = Connection::open(&path).unwrap();
+    db.execute("INSERT INTO bank_attachments(id,bank_id,owner_id,kind,media_type,content) VALUES(?1,?2,?3,'original','text/plain',x'41')",rusqlite::params![attachment,bank_id,owner_id]).unwrap();
+    db.execute("INSERT INTO bank_question_revisions(bank_id,owner_id,question_id,revision,original_payload,source_attachment_id,source_location) VALUES(?1,?2,?3,1,?4,?5,'{}')",rusqlite::params![bank_id,owner_id,qid,json!({"id":qid,"stem":"原题","answer":"A"}).to_string(),attachment]).unwrap();
+    drop(db);
+    let path_bank = format!("/api/v1/banks/{bank_id}/practice");
+    let request_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":request_id})),
+            None
+        )
+        .await
+        .0,
+        401
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":request_id})),
+            Some(b)
+        )
+        .await
+        .0,
+        404
+    );
+    let (status, created) = call(
+        &app,
+        "POST",
+        &path_bank,
+        Some(json!({"request_id":request_id})),
+        Some(a),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(created["questions"][0]["stem"], "原题");
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":request_id})),
+            Some(a)
+        )
+        .await
+        .1["id"],
+        created["id"]
+    );
+    let sid = created["id"].as_str().unwrap();
+    let save_path = format!("/api/v1/practice/{sid}/save");
+    let first = json!({"request_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","version":0,"progress":{"position":0,"responses":{qid:["A"]},"submitted":[qid]}});
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(first.clone()), Some(b))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(first.clone()), Some(a))
+            .await
+            .1["version"],
+        1
+    );
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(first.clone()), Some(a))
+            .await
+            .1["version"],
+        1
+    );
+    let mut stale = first.clone();
+    stale["request_id"] = json!("cccccccccccccccccccccccccccccccc");
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(stale), Some(a)).await.0,
+        409
+    );
+    let altered = json!({"request_id":"dddddddddddddddddddddddddddddddd","version":1,"progress":{"position":0,"responses":{qid:["B"]},"submitted":[qid]}});
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(altered), Some(a))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(call(&app, "GET", &path_bank, None, Some(b)).await.0, 404);
+    drop(app);
+    let app = authenticated_app(AuthStore::open(&path).unwrap());
+    let (status, resumed) = call(&app, "GET", &path_bank, None, Some(a)).await;
+    assert_eq!(status, 200);
+    assert_eq!(resumed["version"], 1);
+    assert_eq!(resumed["progress"]["responses"][qid], json!(["A"]));
+}
+
+#[test]
+fn practice_migration_creates_consistent_backup_before_upgrade() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("auth.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('keep','keep','keep','hash',1)",[]).unwrap();
+    drop(db);
+    let store = AuthStore::open(&path).unwrap();
+    drop(store);
+    let backups: Vec<_> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().contains("pre-v6-"))
+        .collect();
+    assert_eq!(backups.len(), 1);
+    let backup = Connection::open(&backups[0]).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        5
+    );
+    assert_eq!(
+        backup
+            .query_row("SELECT username FROM accounts WHERE id='keep'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+        "keep"
+    );
+    let upgraded = Connection::open(&path).unwrap();
+    assert_eq!(
+        upgraded
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        6
+    );
 }

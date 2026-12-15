@@ -183,7 +183,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
           <section v-else class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </template>
         <section v-else-if="page === '练习' && signedIn" class="practice-home">
-          <div class="resume"><h2>还没有可续练的记录</h2><p>当前作答暂保留在页面内，跨设备续做将在后续开放。</p></div>
+          <div class="resume"><h2>继续练习</h2><p>选择题库后，将读取服务器上最近保存的进度。</p></div>
           <h2 class="section-title">选择题库</h2>
           <p v-if="bankError" role="alert">{{bankError}} <button type="button" @click="page='题库'">返回题库</button></p>
           <p v-else-if="!banks" role="status">正在加载题库…</p>

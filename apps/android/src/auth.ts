@@ -5,6 +5,8 @@ export interface BankSummary { id: string; title: string; created_at: number }
 export interface ImportJob { id: string; filename: string; mode: 'direct' | 'agent'; status: 'uploaded' | 'queued' | 'processing' | 'mapping' | 'completed' | 'partial' | 'failed' | 'canceled'; bank_id: string | null; error: string; question_count: number; issue_count: number }
 export interface QuestionTable { rows: string[][]; blanks?: {row:number; column:number}[] }
 export interface OriginalQuestion { id: string; number: string; type: string; stem: string; practice_stem?: string; blanks?: {number:number;answer:string}[]; table?: QuestionTable; tables?: QuestionTable[]; options: {label:string;text:string;table?:QuestionTable}[]; answer:string; analysis:string; chapter:string; sources: Record<string,unknown>[]; images:string[]; issues:string[]; can_grade:boolean; source_attachment_id:string }
+export interface PracticeProgress { position:number; responses:Record<string,string[]>; submitted:string[]; self_judgments:Record<string,'self-correct'|'self-incorrect'> }
+export interface PracticeSession { id:string; bank_id:string; questions:OriginalQuestion[]; progress:PracticeProgress; version:number }
 export interface ImportUpload { request_id: string; filename: string; mode: ImportJob['mode']; data: string }
 export interface AuthError { code: string }
 let browserToken: string | null = null
@@ -26,6 +28,15 @@ async function request(path: string, body?: unknown, area = 'auth/'): Promise<an
   return result
 }
 export const auth = {
+  async practiceLatest(bank:string):Promise<PracticeSession> {
+    return isTauri() ? invoke('document_request',{kind:'practice_latest',id:bank}) : request('banks/'+encodeURIComponent(bank)+'/practice',undefined,'')
+  },
+  async practiceStart(bank:string,request_id:string):Promise<PracticeSession> {
+    return isTauri() ? invoke('document_request',{kind:'practice_start',id:bank,fields:{request_id}}) : request('banks/'+encodeURIComponent(bank)+'/practice',{request_id},'')
+  },
+  async practiceSave(id:string,fields:{request_id:string;version:number;progress:PracticeProgress}):Promise<{version:number;current_version:number}> {
+    return isTauri() ? invoke('document_request',{kind:'practice_save',id,fields}) : request('practice/'+encodeURIComponent(id)+'/save',fields,'')
+  },
   async questions(id: string, offset=0): Promise<{items: OriginalQuestion[];total:number}> {
     return isTauri() ? invoke('document_request', {kind:'questions',id,offset}) : request('banks/'+encodeURIComponent(id)+'/questions?offset='+offset,undefined,'')
   },
@@ -84,5 +95,5 @@ export const auth = {
 }
 export function message(error: unknown): string {
   const code = (error as AuthError)?.code
-  return ({ INVALID_INPUT: '请检查账号和密码格式。', INVALID_CREDENTIALS: '账号或密码错误。', ACCOUNT_EXISTS: '该账号已注册，请直接登录。', UNAUTHORIZED: '登录已过期，请重新登录。', RATE_LIMITED: '操作过于频繁，请稍后重试。', SECURE_STORAGE: '暂时无法保存登录状态，请重试。', ALREADY_SIGNED_IN: '请返回后重试。' } as Record<string, string>)[code] || '暂时无法连接，请重试。'
+  return ({ INVALID_INPUT: '请检查账号和密码格式。', INVALID_CREDENTIALS: '账号或密码错误。', ACCOUNT_EXISTS: '该账号已注册，请直接登录。', UNAUTHORIZED: '登录已过期，请重新登录。', RATE_LIMITED: '操作过于频繁，请稍后重试。', VERSION_CONFLICT: '另一设备的进度已更新，请重新进入练习。', SECURE_STORAGE: '暂时无法保存登录状态，请重试。', ALREADY_SIGNED_IN: '请返回后重试。' } as Record<string, string>)[code] || '暂时无法连接，请重试。'
 }
