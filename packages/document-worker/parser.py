@@ -1237,9 +1237,16 @@ def parse(path, mapping=None):
                         ident = 'sheet-image-' + str(len(images) + 1)
                         images.append({'id': ident, 'media_type': 'image/png', 'data': base64.b64encode(buf.getvalue()).decode()})
                         anchor = getattr(picture.anchor, '_from', None)
+                        end = getattr(picture.anchor, 'to', None)
                         for q in questions:
-                            if anchor is not None and q['sources'][0]['sheet'] == sheet.title and q['sources'][0]['row'] == anchor.row + 1:
-                                q['images'].append(ident)
+                            if q['sources'][0]['sheet'] != sheet.title:
+                                continue
+                            row = q['sources'][0]['row'] - 1
+                            # A two-cell anchor can cover multiple question rows. Its
+                            # geometry does not prove which question owns the image.
+                            if anchor is None or anchor.row <= row <= (end.row if end is not None else anchor.row):
+                                if anchor is not None:
+                                    q['images'].append(ident)
                                 q['issues'].append('Excel 图片对应关系需核对')
                                 q['can_grade'] = False
                 workbook.close()
