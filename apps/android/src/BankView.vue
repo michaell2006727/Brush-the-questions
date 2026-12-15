@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import QuestionTable from './QuestionTable.vue'
 import { auth, message, type OriginalQuestion } from './auth'
 const props=defineProps<{bankId:string}>()
 const items=ref<OriginalQuestion[]>([]), total=ref(0), error=ref(''), busy=ref(false)
+const position=ref(0), sheetOpen=ref(false), sheetTitle=ref<HTMLElement|null>(null)
+const current=computed(()=>items.value[position.value])
+const submittedCount=computed(()=>Object.keys(results.value).length)
+function jump(index:number) { position.value=index; sheetOpen.value=false }
+async function openSheet() { sheetOpen.value=true; await nextTick(); sheetTitle.value?.focus() }
 const responses=ref<Record<string,string[]>>({})
 const results=ref<Record<string,'correct'|'incorrect'|'ungraded'>>({})
 function selected(q:OriginalQuestion, value:string) {
@@ -54,7 +59,13 @@ const types:Record<string,string>={single_choice:'单选题',multi_choice:'多�
 async function load() {
   if(busy.value) return
   busy.value=true;error.value=''
-  try {const result=await auth.questions(props.bankId,items.value.length);items.value.push(...result.items);total.value=result.total}
+  try {
+    do {
+      const result=await auth.questions(props.bankId,items.value.length)
+      if (!result.items.length && items.value.length < result.total) throw new Error('题目加载未完成，请重试')
+      items.value.push(...result.items);total.value=result.total
+    } while (items.value.length < total.value)
+  }
   catch(e){error.value=message(e)}finally{busy.value=false}
 }
 async function picture(id:string) {
@@ -65,10 +76,11 @@ onMounted(load)
 </script>
 <template>
   <section class="bank-view">
-    <p class="summary">共 {{total}} 题 · 原题与已有答案</p><button class="light-button" @click="openEvidence">核对提取原文</button>
+    <div class="practice-head"><p class="summary">{{items.length ? position+1 : 0}} / {{total}} · 顺序练习</p><button class="light-button" type="button" :disabled="!items.length" @click="openSheet">答题卡</button></div>
+    <p class="save-hint">本次作答仅在当前页面保留，退出后不会保存</p><button class="light-button" @click="openEvidence">核对提取原文</button>
     <p v-if="error" role="alert">{{error}}</p>
-    <article v-for="(q,index) in items" :key="q.id">
-      <div class="meta">{{index+1}} · {{types[q.type] || q.type}}</div>
+    <article v-if="current" :key="current.id"><template v-for="(q,index) in [current]" :key="q.id">
+      <div class="meta">{{position+1}} · {{types[q.type] || q.type}}</div>
       <h2>{{q.practice_stem ?? q.stem}}</h2>
       <QuestionTable v-if="q.table?.blanks?.length" :table="q.table" />
       <QuestionTable v-for="(table, index) in q.tables" :key="index" :table="table" />
@@ -79,13 +91,13 @@ onMounted(load)
       <fieldset v-if="!results[q.id]">
         <legend>作答</legend>
         <template v-if="q.blanks?.length">
-          <label v-for="(blank,i) in q.blanks" :key="blank.number">空 {{blank.number}} <input @input="fill(q,i,$event)" /></label>
+          <label v-for="(blank,i) in q.blanks" :key="blank.number">空 {{blank.number}} <input :value="responses[q.id]?.[i] ?? ''" @input="fill(q,i,$event)" /></label>
         </template>
         <template v-else-if="q.type==='true_false' || q.type==='single_choice' || q.type==='multi_choice'">
           <button v-for="label in (q.type==='true_false' ? ['对','错'] : q.options.map(o=>o.label))" :key="label"
             type="button" :aria-pressed="responses[q.id]?.includes(label) ?? false" @click="selected(q,label)">{{label}}</button>
         </template>
-        <input v-else aria-label="作答内容" @input="fill(q,0,$event)" />
+        <input v-else aria-label="作答内容" :value="responses[q.id]?.[0] ?? ''" @input="fill(q,0,$event)" />
         <button type="button" :disabled="!responses[q.id]?.some(value=>value.trim())" @click="submit(q)">提交答案</button>
       </fieldset>
       <p v-else role="status">{{ results[q.id]==='correct' ? '回答正确' : results[q.id]==='incorrect' ? '回答错误' : '本题暂不自动判分' }}</p>
@@ -93,7 +105,9 @@ onMounted(load)
       <details v-if="results[q.id]" open><summary>已有答案与原解析</summary><p>答案：{{q.answer || '待补充'}}</p><p v-if="q.analysis">原解析：{{q.analysis}}</p><QuestionTable v-if="q.table" :table="{rows:q.table.rows}" /></details>
       <button class="light-button" @click="source=q">查看来源</button>
       <div v-for="id in q.images" :key="id"><button v-if="!pictures[id]" class="light-button" @click="picture(id)">查看原图 / 页面</button><img v-else :src="pictures[id]" alt="原文图片或页面" loading="lazy"></div>
-    </article>
+    </template></article>
+    <div v-if="current" class="practice-dock"><button type="button" :disabled="position===0" @click="jump(position-1)">上一题</button><button type="button" :disabled="position+1>=items.length" @click="jump(position+1)">下一题</button></div>
+    <div v-if="sheetOpen" class="sheet-backdrop" @click.self="sheetOpen=false" @keydown.esc="sheetOpen=false"><section class="answer-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="handle"></div><div class="practice-head"><h2 id="sheet-title" ref="sheetTitle" tabindex="-1">答题卡</h2><small>已提交 {{submittedCount}} / {{total}}</small></div><div class="answer-grid"><button v-for="(question,i) in items" :key="question.id" type="button" class="tile" :class="{draft: responses[question.id]?.some(v=>v.trim()), done: !!results[question.id]}" :aria-current="position===i ? 'true' : undefined" :aria-label="`第 ${i+1} 题，${results[question.id] ? '已提交' : responses[question.id]?.some(v=>v.trim()) ? '已选未提交' : '未答'}`" @click="jump(i)">{{i+1}}</button></div><p class="legend">白色：未答　灰色：已选未提交　黑色：已提交</p><button class="sheet-close" type="button" @click="sheetOpen=false">关闭</button></section></div>
     <button v-if="items.length<total || error" class="light-button" :disabled="busy" @click="load">{{busy?'加载中…':'继续加载'}}</button>
     <p v-else-if="busy">加载中…</p>
     <div v-if="source" class="source"><button class="light-button" @click="source=null">关闭来源</button><h2>原文位置</h2><p v-if="source.chapter">{{source.chapter}}</p><p v-for="(loc,i) in source.sources" :key="i">{{locationText(loc)}}</p></div>
@@ -102,4 +116,8 @@ onMounted(load)
 </template>
 <style scoped>
 fieldset{display:flex;flex-wrap:wrap;gap:8px} fieldset button[aria-pressed=true]{background:#222;color:#fff}.summary,.meta{color:#626773;font-size:13px}.bank-view article{background:#fafbfc;padding:16px;border-radius:16px;margin:12px 0;display:grid;gap:9px}.bank-view h2{font-size:17px;line-height:1.6;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.bank-view p{margin:0;white-space:pre-wrap;line-height:1.6;overflow-wrap:anywhere}.bank-view details{padding:10px 0}.issues{padding:10px;background:#f3eee4;border-radius:8px;font-size:13px}.bank-view img{max-width:100%;height:auto}.bank-view button{min-height:44px}.source{position:fixed;inset:8% 5%;background:white;z-index:6;padding:20px;border:1px solid #ddd;border-radius:16px;overflow:auto;box-shadow:0 0 0 100vmax #0006}.source pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+
+<style scoped>
+.practice-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.save-hint{font-size:12px;color:#737780;margin:6px 0 12px!important}.practice-dock{display:flex;gap:8px;padding:10px 0}.practice-dock button,.sheet-close{flex:1;min-height:44px;border:0;border-radius:999px;background:#242527;color:#fff;font-weight:700}.practice-dock button:disabled{background:#e1e3e7;color:#606269}.sheet-backdrop{position:fixed;inset:0;background:#13151a55;z-index:10;display:flex;align-items:flex-end;justify-content:center;animation:fade-in .18s ease-out}.answer-sheet{width:min(100%,460px);max-height:85dvh;overflow:auto;background:#fafbfc;border-radius:24px 24px 0 0;padding:9px 17px calc(16px + env(safe-area-inset-bottom));animation:sheet-in .19s ease-out}.answer-sheet h2{margin:0}.handle{width:38px;height:4px;margin:0 auto 13px;border-radius:10px;background:#c9cad1}.answer-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:14px}.tile{border-radius:8px;aspect-ratio:1;border:1px solid #bfc1c9;background:#fff;color:#171717;font-weight:700}.tile.draft{background:#d9dbe1}.tile.done{background:#242527;color:white;border-color:#242527}.tile[aria-current]{outline:2px solid #626773;outline-offset:2px}.legend{font-size:12px;text-align:center;margin:14px 0!important}.sheet-close{width:100%}@keyframes fade-in{from{opacity:0}}@keyframes sheet-in{from{transform:translateY(22px);opacity:.65}}@media(prefers-reduced-motion:reduce){.sheet-backdrop,.answer-sheet{animation:none}}
 </style>
