@@ -15,7 +15,9 @@ const responses=ref<Record<string,string[]>>({})
 const results=ref<Record<string,Result>>({})
 function optionState(q:OriginalQuestion, label:string) {
   if (!results.value[q.id] || !q.can_grade) return ''
-  return answerChoices(q).has(label) ? 'correct-option' : responses.value[q.id]?.includes(label) ? 'incorrect-option' : ''
+  const truth=(v:string)=>/^(对|正确|√|✓|TRUE|T)$/i.test(v.trim()) ? '对' : /^(错|错误|×|✗|FALSE|F)$/i.test(v.trim()) ? '错' : v
+  const isAnswer=q.type==='true_false' ? truth(q.answer)===label : answerChoices(q).has(label)
+  return isAnswer ? 'correct-option' : responses.value[q.id]?.includes(label) ? 'incorrect-option' : ''
 }
 function selected(q:OriginalQuestion, value:string) {
   const previous=responses.value[q.id] ?? []
@@ -79,7 +81,7 @@ onMounted(load)
         <div v-if="q.options.length" class="options">
           <button v-for="option in q.options" :key="option.label" class="option" :class="[optionState(q,option.label), {picked: responses[q.id]?.includes(option.label)}]" type="button" :disabled="!!results[q.id]" :aria-pressed="responses[q.id]?.includes(option.label) ?? false" @click="selected(q,option.label)"><b class="option-letter">{{option.label}}</b><span class="option-text">{{option.text}}<QuestionTable v-if="option.table" :table="option.table" /></span></button>
         </div>
-        <div v-else-if="q.type==='true_false'" class="options"><button v-for="label in ['对','错']" :key="label" class="option" :class="{picked:responses[q.id]?.includes(label)}" type="button" :disabled="!!results[q.id]" :aria-pressed="responses[q.id]?.includes(label) ?? false" @click="selected(q,label)">{{label}}</button></div>
+        <div v-else-if="q.type==='true_false'" class="options"><button v-for="label in ['对','错']" :key="label" class="option" :class="[optionState(q,label), {picked:responses[q.id]?.includes(label)}]" type="button" :disabled="!!results[q.id]" :aria-pressed="responses[q.id]?.includes(label) ?? false" @click="selected(q,label)">{{label}}</button></div>
         <div v-else-if="!results[q.id]" class="text-inputs"><label v-for="(blank,i) in q.blanks" :key="blank.number">空 {{blank.number}} <input :value="responses[q.id]?.[i] ?? ''" @input="fill(q,i,$event)" /></label><textarea v-if="!q.blanks?.length" aria-label="作答内容" :value="responses[q.id]?.[0] ?? ''" @input="fill(q,0,$event)"></textarea></div>
         <div v-if="results[q.id]" class="result-strip" role="status"><b>{{ results[q.id]==='correct' ? '回答正确' : results[q.id]==='incorrect' ? '回答错误' : results[q.id]==='self-correct' ? '自判正确' : results[q.id]==='self-incorrect' ? '自判错误' : results[q.id]==='self-pending' ? '请对照参考答案自行判断' : '本题暂不自动判分' }}</b><span>参考答案 <strong>{{q.answer || '待补充'}}</strong></span></div>
         <div v-if="results[q.id] && q.analysis" class="explanation"><h3>原解析</h3><p>{{q.analysis}}</p></div><QuestionTable v-if="results[q.id] && q.table" :table="{rows:q.table.rows}" />
