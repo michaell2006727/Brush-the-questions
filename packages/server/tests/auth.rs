@@ -482,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        10
+        11
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());
@@ -908,6 +908,76 @@ async fn practice_snapshot_resume_conflicts_and_idempotent_saves_are_private() {
         .1["current_version"],
         3
     );
+    let impact_path = format!("/api/v1/banks/{bank_id}/deletion-impact");
+    let delete_path = format!("/api/v1/banks/{bank_id}/delete");
+    let history_path = format!("/api/v1/practice/{sid}/history");
+    assert_eq!(call(&app, "GET", &impact_path, None, None).await.0, 401);
+    assert_eq!(call(&app, "GET", &impact_path, None, Some(b)).await.0, 404);
+    assert_eq!(
+        call(&app, "POST", &delete_path, Some(json!({})), Some(b))
+            .await
+            .0,
+        404
+    );
+    let impact = call(&app, "GET", &impact_path, None, Some(a)).await.1;
+    assert_eq!(impact["questions"], 2);
+    assert_eq!(impact["sessions"], 5);
+    assert_eq!(
+        call(&app, "POST", &delete_path, Some(json!({})), Some(a))
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        call(&app, "POST", &delete_path, Some(json!({})), Some(a))
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/v1/banks", None, Some(a)).await.1,
+        json!([])
+    );
+    assert_eq!(call(&app, "GET", &path_bank, None, Some(a)).await.0, 404);
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":request_id})),
+            Some(a)
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(call(&app,"POST",&save_path,Some(json!({"request_id":"56565656565656565656565656565656","version":3,"progress":{"position":1,"responses":{qid:["A"]},"submitted":[qid]}})),Some(second)).await.0,404);
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &takeover_path,
+            Some(json!({"request_id":"78787878787878787878787878787878","version":3})),
+            Some(second)
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(call(&app, "GET", &history_path, None, Some(b)).await.0, 404);
+    let historic = call(&app, "GET", &history_path, None, Some(a)).await.1;
+    assert_eq!(historic["progress"]["responses"][qid], json!(["A"]));
+    assert_eq!(historic["writable"], false);
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM bank_attachments WHERE bank_id=?1",
+            [bank_id],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
 }
 
 #[test]
@@ -935,7 +1005,7 @@ fn practice_migration_creates_consistent_backup_before_upgrade() {
             p.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .contains("pre-v10-")
+                .contains("pre-v11-")
         })
         .collect();
     assert_eq!(backups.len(), 1);
@@ -959,7 +1029,7 @@ fn practice_migration_creates_consistent_backup_before_upgrade() {
         upgraded
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        10
+        11
     );
 }
 
@@ -1004,7 +1074,7 @@ fn random_mode_migration_preserves_sequence_session_and_backup() {
             p.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .contains("pre-v10-")
+                .contains("pre-v11-")
         })
         .unwrap();
     let backup = Connection::open(backup).unwrap();
@@ -1058,7 +1128,7 @@ fn chapter_scope_migration_preserves_existing_random_session() {
             p.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .contains("pre-v10-")
+                .contains("pre-v11-")
         })
         .unwrap();
     let backup = Connection::open(backup).unwrap();
@@ -1113,7 +1183,7 @@ fn favorites_migration_keeps_prior_scoped_session_and_backup() {
             p.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .contains("pre-v10-")
+                .contains("pre-v11-")
         })
         .unwrap();
     let backup = Connection::open(backup).unwrap();
@@ -1153,7 +1223,7 @@ fn writer_migration_preserves_v9_and_creates_backup() {
             p.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .contains("pre-v10-")
+                .contains("pre-v11-")
         })
         .unwrap();
     let backup = Connection::open(backup).unwrap();
@@ -1168,7 +1238,7 @@ fn writer_migration_preserves_v9_and_creates_backup() {
         upgraded
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        10
+        11
     );
     assert_eq!(
         upgraded
@@ -1177,5 +1247,62 @@ fn writer_migration_preserves_v9_and_creates_backup() {
             })
             .unwrap(),
         "keep"
+    );
+}
+
+#[test]
+fn deletion_migration_backs_up_v10_and_keeps_banks_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v10.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+        include_str!("../migrations/006_practice.sql"),
+        include_str!("../migrations/007_practice_mode.sql"),
+        include_str!("../migrations/008_practice_scope.sql"),
+        include_str!("../migrations/009_favorites.sql"),
+        include_str!("../migrations/010_practice_writer.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('owner','owner','owner','hash',1)",[]).unwrap();
+    db.execute(
+        "INSERT INTO banks(id,owner_id,title,created_at) VALUES('bank','owner','keep',1)",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    drop(AuthStore::open(&path).unwrap());
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v11-")
+        })
+        .unwrap();
+    assert_eq!(
+        Connection::open(backup)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        10
+    );
+    let upgraded = Connection::open(path).unwrap();
+    assert_eq!(
+        upgraded
+            .query_row(
+                "SELECT count(*) FROM banks WHERE id='bank' AND deleted_at IS NULL",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
     );
 }
