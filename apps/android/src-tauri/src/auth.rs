@@ -83,6 +83,8 @@ impl AuthState {
                     | "INVALID_CREDENTIALS"
                     | "ACCOUNT_EXISTS"
                     | "UNAUTHORIZED"
+                    | "NOT_FOUND"
+                    | "VERSION_CONFLICT"
                     | "RATE_LIMITED"),
                 ) => code,
                 _ => "UNAVAILABLE",
@@ -240,12 +242,46 @@ pub async fn document_request(
     asset: Option<String>,
     offset: Option<u32>,
     fields: Option<Value>,
+    mode: Option<String>,
 ) -> Result<Value, AuthError> {
     let valid = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
     if !valid(&id) {
         return Err(AuthError::new("INVALID_INPUT"));
     }
     let (route, body) = match kind.as_str() {
+        "practice_latest" => {
+            let mode = mode.as_deref().unwrap_or("sequence");
+            if !matches!(mode, "sequence" | "random") {
+                return Err(AuthError::new("INVALID_INPUT"));
+            }
+            (format!("api/v1/banks/{id}/practice?mode={mode}"), None)
+        }
+        "favorites" => (format!("api/v1/banks/{id}/favorites"), None),
+        "favorite_set" => {
+            let question = asset
+                .filter(|s| valid(s))
+                .ok_or_else(|| AuthError::new("INVALID_INPUT"))?;
+            (
+                format!("api/v1/banks/{id}/favorites/{question}"),
+                Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+            )
+        }
+        "practice_find" => (
+            format!("api/v1/banks/{id}/practice/find"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
+        "practice_start" => (
+            format!("api/v1/banks/{id}/practice"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
+        "practice_takeover" => (
+            format!("api/v1/practice/{id}/takeover"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
+        "practice_save" => (
+            format!("api/v1/practice/{id}/save"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
         "questions" => (
             format!("api/v1/banks/{id}/questions?offset={}", offset.unwrap_or(0)),
             None,

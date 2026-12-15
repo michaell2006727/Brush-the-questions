@@ -55,11 +55,15 @@ pub struct CurrentSession {
 
 /// Identity established by the server from a live device session.
 /// Private handlers should take this extractor before other inputs.
-pub struct AuthenticatedAccount(CurrentSession);
+pub struct AuthenticatedAccount(CurrentSession, String);
 
 impl AuthenticatedAccount {
     pub fn id(&self) -> &str {
         &self.0.account.id
+    }
+
+    pub(crate) fn device_hash(&self) -> &str {
+        &self.1
     }
 
     pub fn require_owner(&self, owner_id: &str) -> Result<(), AuthError> {
@@ -77,9 +81,13 @@ impl FromRequestParts<AuthStore> for AuthenticatedAccount {
     async fn from_request_parts(parts: &mut Parts, store: &AuthStore) -> Result<Self, AuthError> {
         let token = token(&parts.headers)?.to_owned();
         let store = store.clone();
-        tokio::task::spawn_blocking(move || store.current(&token).map(Self))
-            .await
-            .map_err(|_| AuthError::Internal)?
+        tokio::task::spawn_blocking(move || {
+            store
+                .current(&token)
+                .map(|current| Self(current, digest(&token)))
+        })
+        .await
+        .map_err(|_| AuthError::Internal)?
     }
 }
 
@@ -106,6 +114,7 @@ pub enum AuthError {
     EncryptedImport,
     Credentials,
     Duplicate,
+    Conflict,
     Unauthorized,
     NotFound,
     Limited,
@@ -121,6 +130,7 @@ impl IntoResponse for AuthError {
             Self::EncryptedImport => (StatusCode::UNPROCESSABLE_ENTITY, "ENCRYPTED_IMPORT_FILE"),
             Self::Credentials => (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"),
             Self::Duplicate => (StatusCode::CONFLICT, "ACCOUNT_EXISTS"),
+            Self::Conflict => (StatusCode::CONFLICT, "VERSION_CONFLICT"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
             Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Limited => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
@@ -172,9 +182,9 @@ impl AuthStore {
         let path = path.as_ref();
         let db = Connection::open(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (1..5).contains(&version) {
+        if (1..10).contains(&version) {
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            let backup = path.with_extension(format!("pre-v5-{stamp}.sqlite"));
+            let backup = path.with_extension(format!("pre-v10-{stamp}.sqlite"));
             db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
         }
         Self::with_clock(
@@ -195,7 +205,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 5 {
+        if version > 10 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -264,6 +274,63 @@ impl AuthStore {
             [],
             |r| r.get::<_, u32>(0),
         )?;
+        if version < 6 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/006_practice.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=6",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare(
+            "SELECT id,owner_id,bank_id,questions,state,version FROM practice_sessions LIMIT 0",
+        )?;
+        if version < 7 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/007_practice_mode.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=7",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT mode FROM practice_sessions LIMIT 0")?;
+        if version < 8 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/008_practice_scope.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=8",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT scope_key FROM practice_sessions LIMIT 0")?;
+        if version < 9 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/009_favorites.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=9",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT owner_id,bank_id,question_id FROM question_favorites LIMIT 0")?;
+        if version < 10 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/010_practice_writer.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=10",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT writer_device FROM practice_sessions LIMIT 0")?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =
             password_hash(&random_id(32)).map_err(|_| "Password hasher unavailable")?;

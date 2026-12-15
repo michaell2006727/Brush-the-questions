@@ -482,7 +482,7 @@ async fn database_survives_reopen_and_only_stores_password_hash_and_token_digest
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        5
+        10
     );
     drop(db);
     let reopened = authenticated_app(AuthStore::open(&path).unwrap());
@@ -538,4 +538,644 @@ async fn upstream_and_future_private_routes_remain_unmounted_in_the_real_app() {
             assert_eq!(response.status(), 404);
         }
     }
+}
+
+#[tokio::test]
+async fn practice_snapshot_resume_conflicts_and_idempotent_saves_are_private() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("practice.sqlite");
+    let app = authenticated_app(AuthStore::open(&path).unwrap());
+    let owner = register(&app, "practice-owner").await;
+    register(&app, "practice-other").await;
+    let login_a = login(&app, "practice-owner").await;
+    let login_b = login(&app, "practice-other").await;
+    let a = login_a["token"].as_str().unwrap();
+    let b = login_b["token"].as_str().unwrap();
+    let (_, bank) = call(
+        &app,
+        "POST",
+        "/api/v1/banks",
+        Some(json!({"title":"练习题库"})),
+        Some(a),
+    )
+    .await;
+    let bank_id = bank["id"].as_str().unwrap();
+    let owner_id = owner["id"].as_str().unwrap();
+    let qid = "11111111111111111111111111111111";
+    let attachment = "22222222222222222222222222222222";
+    let db = Connection::open(&path).unwrap();
+    db.execute("INSERT INTO bank_attachments(id,bank_id,owner_id,kind,media_type,content) VALUES(?1,?2,?3,'original','text/plain',x'41')",rusqlite::params![attachment,bank_id,owner_id]).unwrap();
+    db.execute("INSERT INTO bank_question_revisions(bank_id,owner_id,question_id,revision,original_payload,source_attachment_id,source_location) VALUES(?1,?2,?3,1,?4,?5,'{}')",rusqlite::params![bank_id,owner_id,qid,json!({"id":qid,"stem":"原题","answer":"A","chapter":"第一章","type":"single_choice"}).to_string(),attachment]).unwrap();
+    let qid2 = "33333333333333333333333333333333";
+    db.execute("INSERT INTO bank_question_revisions(bank_id,owner_id,question_id,revision,original_payload,source_attachment_id,source_location) VALUES(?1,?2,?3,1,?4,?5,'{}')",rusqlite::params![bank_id,owner_id,qid2,json!({"id":qid2,"stem":"第二题","answer":"B","chapter":"","type":"multi_choice"}).to_string(),attachment]).unwrap();
+    drop(db);
+    let path_bank = format!("/api/v1/banks/{bank_id}/practice");
+    let request_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":request_id})),
+            None
+        )
+        .await
+        .0,
+        401
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":request_id})),
+            Some(b)
+        )
+        .await
+        .0,
+        404
+    );
+    let (status, created) = call(
+        &app,
+        "POST",
+        &path_bank,
+        Some(json!({"request_id":request_id})),
+        Some(a),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(created["questions"][0]["stem"], "原题");
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":request_id})),
+            Some(a)
+        )
+        .await
+        .1["id"],
+        created["id"]
+    );
+    let random_request = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let (status, random) = call(
+        &app,
+        "POST",
+        &path_bank,
+        Some(json!({"request_id":random_request,"mode":"random"})),
+        Some(a),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(random["mode"], "random");
+    assert_eq!(random["questions"].as_array().unwrap().len(), 2);
+    let random_ids: std::collections::HashSet<_> = random["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(random_ids, std::collections::HashSet::from([qid, qid2]));
+    let random_path = format!("{path_bank}?mode=random");
+    assert_eq!(
+        call(&app, "GET", &random_path, None, Some(a)).await.1["questions"],
+        random["questions"]
+    );
+    assert_eq!(
+        call(&app, "GET", &path_bank, None, Some(a)).await.1["id"],
+        created["id"]
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &path_bank,
+            Some(json!({"request_id":random_request,"mode":"sequence"})),
+            Some(a)
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(call(&app, "GET", &random_path, None, Some(b)).await.0, 404);
+    let scope = json!({"chapters":["第一章"],"types":["single_choice"],"count":1});
+    let scoped_request = "ffffffffffffffffffffffffffffffff";
+    let (status, scoped) = call(
+        &app,
+        "POST",
+        &path_bank,
+        Some(json!({"request_id":scoped_request,"mode":"sequence","scope":scope})),
+        Some(a),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(scoped["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(scoped["questions"][0]["id"], qid);
+    let (_,uncategorized)=call(&app,"POST",&path_bank,Some(json!({"request_id":"88888888888888888888888888888888","mode":"random","scope":{"chapters":[""],"types":["multi_choice"],"count":1}})),Some(a)).await;
+    assert_eq!(uncategorized["questions"][0]["id"], qid2);
+    let find_path = format!("{path_bank}/find");
+    let find = json!({"mode":"sequence","scope":scope});
+    assert_eq!(
+        call(&app, "POST", &find_path, Some(find.clone()), Some(a))
+            .await
+            .1["id"],
+        scoped["id"]
+    );
+    assert_eq!(
+        call(&app, "POST", &find_path, Some(find.clone()), Some(b))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(call(&app,"POST",&path_bank,Some(json!({"request_id":"99999999999999999999999999999999","mode":"sequence","scope":{"chapters":["第一章"],"types":["single_choice"],"count":2}})),Some(a)).await.0,400);
+    assert_eq!(
+        call(&app, "GET", &path_bank, None, Some(a)).await.1["id"],
+        created["id"]
+    );
+    let favorites_path = format!("/api/v1/banks/{bank_id}/favorites");
+    let favorite_path = format!("{favorites_path}/{qid}");
+    assert_eq!(call(&app, "GET", &favorites_path, None, None).await.0, 401);
+    assert_eq!(
+        call(&app, "GET", &favorites_path, None, Some(b)).await.0,
+        404
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &favorite_path,
+            Some(json!({"favorite":true})),
+            Some(b)
+        )
+        .await
+        .0,
+        404
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                &favorite_path,
+                Some(json!({"favorite":true})),
+                Some(a)
+            )
+            .await
+            .0,
+            200
+        );
+    }
+    assert_eq!(
+        call(&app, "GET", &favorites_path, None, Some(a)).await.1["items"],
+        json!([qid])
+    );
+    let favorite_scope =
+        json!({"chapters":["第一章"],"types":["single_choice"],"count":1,"favorites_only":true});
+    let favorite_start = json!({"request_id":"77777777777777777777777777777777","mode":"sequence","scope":favorite_scope});
+    let (_, favorite_session) = call(
+        &app,
+        "POST",
+        &path_bank,
+        Some(favorite_start.clone()),
+        Some(a),
+    )
+    .await;
+    assert_eq!(favorite_session["questions"][0]["id"], qid);
+    let favorite_find = json!({"mode":"sequence","scope":favorite_scope});
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &find_path,
+            Some(favorite_find.clone()),
+            Some(a)
+        )
+        .await
+        .1["id"],
+        favorite_session["id"]
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &favorite_path,
+            Some(json!({"favorite":false})),
+            Some(a)
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call(&app, "POST", &find_path, Some(favorite_find), Some(a))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(&app, "POST", &path_bank, Some(favorite_start), Some(a))
+            .await
+            .1["id"],
+        favorite_session["id"]
+    );
+    assert_eq!(
+        call(&app, "GET", &favorites_path, None, Some(a)).await.1["items"],
+        json!([])
+    );
+    let sid = created["id"].as_str().unwrap();
+    let save_path = format!("/api/v1/practice/{sid}/save");
+    let first = json!({"request_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","version":0,"progress":{"position":0,"responses":{qid:["A"]},"submitted":[qid]}});
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(first.clone()), Some(b))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(first.clone()), Some(a))
+            .await
+            .1["version"],
+        1
+    );
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(first.clone()), Some(a))
+            .await
+            .1["version"],
+        1
+    );
+    let mut stale = first.clone();
+    stale["request_id"] = json!("cccccccccccccccccccccccccccccccc");
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(stale), Some(a)).await.0,
+        409
+    );
+    let altered = json!({"request_id":"dddddddddddddddddddddddddddddddd","version":1,"progress":{"position":0,"responses":{qid:["B"]},"submitted":[qid]}});
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(altered), Some(a))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(call(&app, "GET", &path_bank, None, Some(b)).await.0, 404);
+    drop(app);
+    let app = authenticated_app(AuthStore::open(&path).unwrap());
+    let (status, resumed) = call(&app, "GET", &path_bank, None, Some(a)).await;
+    assert_eq!(status, 200);
+    assert_eq!(resumed["version"], 1);
+    assert_eq!(resumed["progress"]["responses"][qid], json!(["A"]));
+    assert_eq!(
+        call(&app, "POST", &find_path, Some(find), Some(a)).await.1["id"],
+        scoped["id"]
+    );
+    assert_eq!(
+        call(&app, "GET", &random_path, None, Some(a)).await.1["questions"],
+        random["questions"]
+    );
+    let second_login = login(&app, "practice-owner").await;
+    let second = second_login["token"].as_str().unwrap();
+    assert_eq!(
+        call(&app, "GET", &path_bank, None, Some(second)).await.1["writable"],
+        false
+    );
+    let takeover_path = format!("/api/v1/practice/{sid}/takeover");
+    let takeover = json!({"request_id":"12121212121212121212121212121212","version":1});
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &takeover_path,
+            Some(takeover.clone()),
+            Some(b)
+        )
+        .await
+        .0,
+        404
+    );
+    let (status, taken) = call(
+        &app,
+        "POST",
+        &takeover_path,
+        Some(takeover.clone()),
+        Some(second),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(taken["version"], 2);
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &takeover_path,
+            Some(takeover.clone()),
+            Some(second)
+        )
+        .await
+        .1,
+        taken
+    );
+    assert_eq!(
+        call(&app, "POST", &takeover_path, Some(takeover), Some(a))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(&app, "GET", &path_bank, None, Some(a)).await.1["writable"],
+        false
+    );
+    let next = json!({"request_id":"34343434343434343434343434343434","version":2,"progress":{"position":1,"responses":{qid:["A"]},"submitted":[qid]}});
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(next.clone()), Some(a))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(&app, "POST", &save_path, Some(next), Some(second))
+            .await
+            .1["version"],
+        3
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &takeover_path,
+            Some(json!({"request_id":"12121212121212121212121212121212","version":1})),
+            Some(second)
+        )
+        .await
+        .1["current_version"],
+        3
+    );
+}
+
+#[test]
+fn practice_migration_creates_consistent_backup_before_upgrade() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("auth.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('keep','keep','keep','hash',1)",[]).unwrap();
+    drop(db);
+    let store = AuthStore::open(&path).unwrap();
+    drop(store);
+    let backups: Vec<_> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    let backup = Connection::open(&backups[0]).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        5
+    );
+    assert_eq!(
+        backup
+            .query_row("SELECT username FROM accounts WHERE id='keep'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+        "keep"
+    );
+    let upgraded = Connection::open(&path).unwrap();
+    assert_eq!(
+        upgraded
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        10
+    );
+}
+
+#[test]
+fn random_mode_migration_preserves_sequence_session_and_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("prior.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+        include_str!("../migrations/006_practice.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('owner','owner','owner','hash',1)",[]).unwrap();
+    db.execute(
+        "INSERT INTO banks(id,owner_id,title,created_at) VALUES('bank','owner','题库',1)",
+        [],
+    )
+    .unwrap();
+    db.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,version) VALUES('session','owner','bank','request','[{\"id\":\"q\"}]','{\"position\":0,\"responses\":{},\"submitted\":[]}',3)",[]).unwrap();
+    drop(db);
+    let store = AuthStore::open(&path).unwrap();
+    drop(store);
+    let upgraded = Connection::open(&path).unwrap();
+    let row: (String, i64, String) = upgraded
+        .query_row(
+            "SELECT mode,version,questions FROM practice_sessions WHERE id='session'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("sequence".into(), 3, "[{\"id\":\"q\"}]".into()));
+    let backup = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
+        .unwrap();
+    let backup = Connection::open(backup).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        6
+    );
+}
+
+#[test]
+fn chapter_scope_migration_preserves_existing_random_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prior.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+        include_str!("../migrations/006_practice.sql"),
+        include_str!("../migrations/007_practice_mode.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('owner','owner','owner','hash',1)",[]).unwrap();
+    db.execute(
+        "INSERT INTO banks(id,owner_id,title,created_at) VALUES('bank','owner','题库',1)",
+        [],
+    )
+    .unwrap();
+    db.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,version,mode) VALUES('session','owner','bank','request','[{\"id\":\"q\"}]','{\"position\":0,\"responses\":{},\"submitted\":[]}',3,'random')",[]).unwrap();
+    drop(db);
+    let store = AuthStore::open(&path).unwrap();
+    drop(store);
+    let upgraded = Connection::open(&path).unwrap();
+    let row: (String, String, i64) = upgraded
+        .query_row(
+            "SELECT mode,scope_key,version FROM practice_sessions WHERE id='session'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("random".into(), "".into(), 3));
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
+        .unwrap();
+    let backup = Connection::open(backup).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        7
+    );
+}
+
+#[test]
+fn favorites_migration_keeps_prior_scoped_session_and_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prior.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+        include_str!("../migrations/006_practice.sql"),
+        include_str!("../migrations/007_practice_mode.sql"),
+        include_str!("../migrations/008_practice_scope.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('owner','owner','owner','hash',1)",[]).unwrap();
+    db.execute(
+        "INSERT INTO banks(id,owner_id,title,created_at) VALUES('bank','owner','题库',1)",
+        [],
+    )
+    .unwrap();
+    db.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,version,mode,scope_key) VALUES('session','owner','bank','request','[{\"id\":\"q\"}]','{\"position\":0,\"responses\":{},\"submitted\":[]}',3,'random','scope')",[]).unwrap();
+    drop(db);
+    let store = AuthStore::open(&path).unwrap();
+    drop(store);
+    let upgraded = Connection::open(&path).unwrap();
+    let row: (String, String, i64) = upgraded
+        .query_row(
+            "SELECT scope_key,request_scope_key,version FROM practice_sessions WHERE id='session'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("scope".into(), "scope".into(), 3));
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
+        .unwrap();
+    let backup = Connection::open(backup).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        8
+    );
+}
+
+#[test]
+fn writer_migration_preserves_v9_and_creates_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v9.sqlite");
+    let db = Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../migrations/001_accounts.sql"),
+        include_str!("../migrations/002_library.sql"),
+        include_str!("../migrations/003_imports.sql"),
+        include_str!("../migrations/004_import_visibility.sql"),
+        include_str!("../migrations/005_document_processing.sql"),
+        include_str!("../migrations/006_practice.sql"),
+        include_str!("../migrations/007_practice_mode.sql"),
+        include_str!("../migrations/008_practice_scope.sql"),
+        include_str!("../migrations/009_favorites.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute("INSERT INTO accounts(id,username,username_key,password_hash,created_at) VALUES('keep','keep','keep','hash',1)",[]).unwrap();
+    drop(db);
+    drop(AuthStore::open(&path).unwrap());
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v10-")
+        })
+        .unwrap();
+    let backup = Connection::open(backup).unwrap();
+    assert_eq!(
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        9
+    );
+    let upgraded = Connection::open(path).unwrap();
+    assert_eq!(
+        upgraded
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        10
+    );
+    assert_eq!(
+        upgraded
+            .query_row("SELECT username FROM accounts WHERE id='keep'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+        "keep"
+    );
 }

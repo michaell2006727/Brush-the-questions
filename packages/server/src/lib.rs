@@ -3,8 +3,10 @@
 // modules, static-file fallback, permissive CORS, AI configuration or MCP startup.
 pub mod auth;
 pub mod document;
+mod favorites;
 mod imports;
 mod library;
+mod practice;
 use axum::{
     extract::DefaultBodyLimit,
     http::{header, StatusCode},
@@ -44,6 +46,26 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                 .route("/api/v1/imports/{id}/hide", post(imports::hide))
                 .route("/api/v1/imports/{id}/mapping", post(document::mapping))
                 .route("/api/v1/imports/{id}/evidence", get(document::evidence))
+                .route(
+                    "/api/v1/banks/{id}/practice",
+                    get(practice::latest)
+                        .post(practice::start)
+                        .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+                )
+                .route(
+                    "/api/v1/banks/{id}/practice/find",
+                    post(practice::find).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+                )
+                .route(
+                    "/api/v1/practice/{id}/save",
+                    post(practice::save).layer(DefaultBodyLimit::max(512 * 1024)),
+                )
+                .route("/api/v1/practice/{id}/takeover", post(practice::takeover))
+                .route("/api/v1/banks/{id}/favorites", get(favorites::list))
+                .route(
+                    "/api/v1/banks/{id}/favorites/{question}",
+                    post(favorites::set),
+                )
                 .route("/api/v1/banks/{id}/questions", get(document::questions))
                 .route("/api/v1/banks/{id}/evidence", get(document::bank_evidence))
                 .route("/api/v1/banks/{bank_id}/assets/{id}", get(document::asset))
