@@ -61,6 +61,7 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                     post(practice::save).layer(DefaultBodyLimit::max(512 * 1024)),
                 )
                 .route("/api/v1/practice/{id}/takeover", post(practice::takeover))
+                .route("/api/v1/practice/{id}/history", get(practice::history))
                 .route("/api/v1/banks/{id}/favorites", get(favorites::list))
                 .route(
                     "/api/v1/banks/{id}/favorites/{question}",
@@ -71,6 +72,11 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                 .route("/api/v1/banks/{bank_id}/assets/{id}", get(document::asset))
                 .route("/api/v1/banks", get(library::list).post(library::create))
                 .route("/api/v1/banks/{id}", get(library::detail))
+                .route(
+                    "/api/v1/banks/{id}/deletion-impact",
+                    get(library::deletion_impact),
+                )
+                .route("/api/v1/banks/{id}/delete", post(library::delete_bank))
                 .route(
                     "/api/v1/banks/{id}/originals",
                     post(library::save_original).layer(DefaultBodyLimit::max(10 * 1024 * 1024)),

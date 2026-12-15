@@ -366,7 +366,7 @@ pub(crate) async fn questions(
 ) -> Result<Json<Value>, AuthError> {
     tokio::task::spawn_blocking(move || {
         let db=store.db.lock().map_err(|_|AuthError::Internal)?;
-        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM banks WHERE id=?1 AND owner_id=?2)",params![id,account.id()],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
+        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM banks WHERE id=?1 AND owner_id=?2 AND deleted_at IS NULL)",params![id,account.id()],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
         if !exists {return Err(AuthError::NotFound);}
         let total:i64=db.query_row("SELECT count(*) FROM bank_question_revisions WHERE bank_id=?1 AND owner_id=?2",params![id,account.id()],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
         let mut query=db.prepare("SELECT original_payload FROM bank_question_revisions WHERE bank_id=?1 AND owner_id=?2 ORDER BY rowid LIMIT 30 OFFSET ?3").map_err(|_|AuthError::Internal)?;
