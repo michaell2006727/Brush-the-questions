@@ -60,6 +60,7 @@ pub fn authenticated_app(store: auth::AuthStore) -> Router {
                     "/api/v1/practice/{id}/save",
                     post(practice::save).layer(DefaultBodyLimit::max(512 * 1024)),
                 )
+                .route("/api/v1/practice/{id}/takeover", post(practice::takeover))
                 .route("/api/v1/banks/{id}/favorites", get(favorites::list))
                 .route(
                     "/api/v1/banks/{id}/favorites/{question}",

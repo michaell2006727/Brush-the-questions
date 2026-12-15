@@ -126,9 +126,10 @@ fn session(
     state: &str,
     version: i64,
     mode: &str,
+    writable: bool,
 ) -> Result<Value, AuthError> {
     Ok(
-        json!({"id":id,"bank_id":bank,"mode":mode,"questions":serde_json::from_str::<Value>(snapshot).map_err(|_|AuthError::Internal)?,"progress":serde_json::from_str::<Value>(state).map_err(|_|AuthError::Internal)?,"version":version}),
+        json!({"id":id,"bank_id":bank,"mode":mode,"questions":serde_json::from_str::<Value>(snapshot).map_err(|_|AuthError::Internal)?,"progress":serde_json::from_str::<Value>(state).map_err(|_|AuthError::Internal)?,"version":version,"writable":writable}),
     )
 }
 
@@ -142,6 +143,7 @@ pub(crate) async fn start(
         return Err(AuthError::Invalid);
     }
     let owner = account.id().to_owned();
+    let device = account.device_hash().to_owned();
     let mut scope = input.scope.clone();
     let request_scope_key = match &mut scope {
         Some(value) => canonical_scope(value)?,
@@ -150,10 +152,10 @@ pub(crate) async fn start(
     tokio::task::spawn_blocking(move || {
         let mut db=store.db.lock().map_err(|_|AuthError::Internal)?;
         let tx=db.transaction().map_err(|_|AuthError::Internal)?;
-        let existing:Option<(String,String,String,String,i64,String,String)>=tx.query_row("SELECT id,bank_id,questions,state,version,mode,request_scope_key FROM practice_sessions WHERE owner_id=?1 AND request_id=?2",params![owner,input.request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|_|AuthError::Internal)?;
-        if let Some((id,old_bank,snapshot,state,version,old_mode,old_scope))=existing {
+        let existing:Option<(String,String,String,String,i64,String,String,String)>=tx.query_row("SELECT id,bank_id,questions,state,version,mode,request_scope_key,writer_device FROM practice_sessions WHERE owner_id=?1 AND request_id=?2",params![owner,input.request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(|_|AuthError::Internal)?;
+        if let Some((id,old_bank,snapshot,state,version,old_mode,old_scope,writer))=existing {
             if old_bank!=bank || old_mode!=input.mode.as_str() || old_scope!=request_scope_key { return Err(AuthError::Conflict); }
-            return Ok(Json(session(&id,&old_bank,&snapshot,&state,version,&old_mode)?));
+            return Ok(Json(session(&id,&old_bank,&snapshot,&state,version,&old_mode,writer.is_empty() || writer==device)?));
         }
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM banks WHERE id=?1 AND owner_id=?2)",params![bank,owner],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
         if !exists { return Err(AuthError::NotFound); }
@@ -173,9 +175,9 @@ pub(crate) async fn start(
         if let Some(ref scope)=scope { questions.truncate(scope.count); }
         let id=random_id(16); let snapshot=serde_json::to_string(&questions).map_err(|_|AuthError::Internal)?;
         let state=serde_json::to_string(&Progress{position:0,responses:HashMap::new(),submitted:Vec::new(),self_judgments:HashMap::new()}).map_err(|_|AuthError::Internal)?;
-        tx.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,mode,scope_key,request_scope_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![id,owner,bank,input.request_id,snapshot,state,input.mode.as_str(),scope_key,request_scope_key]).map_err(|_|AuthError::Internal)?;
+        tx.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,mode,scope_key,request_scope_key,writer_device) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![id,owner,bank,input.request_id,snapshot,state,input.mode.as_str(),scope_key,request_scope_key,device]).map_err(|_|AuthError::Internal)?;
         tx.commit().map_err(|_|AuthError::Internal)?;
-        Ok(Json(session(&id,&bank,&snapshot,&state,0,input.mode.as_str())?))
+        Ok(Json(session(&id,&bank,&snapshot,&state,0,input.mode.as_str(),true)?))
     }).await.map_err(|_|AuthError::Internal)?
 }
 
@@ -189,11 +191,12 @@ pub(crate) async fn latest(
         return Err(AuthError::Invalid);
     }
     let owner = account.id().to_owned();
+    let device = account.device_hash().to_owned();
     tokio::task::spawn_blocking(move || {
         let db=store.db.lock().map_err(|_|AuthError::Internal)?;
-        let row:Option<(String,String,String,i64)>=db.query_row("SELECT id,questions,state,version FROM practice_sessions WHERE owner_id=?1 AND bank_id=?2 AND mode=?3 AND scope_key='' ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![owner,bank,query.mode.as_str()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|_|AuthError::Internal)?;
-        let (id,snapshot,state,version)=row.ok_or(AuthError::NotFound)?;
-        Ok(Json(session(&id,&bank,&snapshot,&state,version,query.mode.as_str())?))
+        let row:Option<(String,String,String,i64,String)>=db.query_row("SELECT id,questions,state,version,writer_device FROM practice_sessions WHERE owner_id=?1 AND bank_id=?2 AND mode=?3 AND scope_key='' ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![owner,bank,query.mode.as_str()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(|_|AuthError::Internal)?;
+        let (id,snapshot,state,version,writer)=row.ok_or(AuthError::NotFound)?;
+        Ok(Json(session(&id,&bank,&snapshot,&state,version,query.mode.as_str(),writer.is_empty() || writer==device)?))
     }).await.map_err(|_|AuthError::Internal)?
 }
 
@@ -208,12 +211,13 @@ pub(crate) async fn find(
     }
     let key = canonical_scope(&mut input.scope)?;
     let owner = account.id().to_owned();
+    let device = account.device_hash().to_owned();
     tokio::task::spawn_blocking(move || {
         let db=store.db.lock().map_err(|_|AuthError::Internal)?;
         let key=if input.scope.favorites_only {effective_scope(&key,&favorite_ids(&db,&owner,&bank)?)?}else{key};
-        let row:Option<(String,String,String,i64)>=db.query_row("SELECT id,questions,state,version FROM practice_sessions WHERE owner_id=?1 AND bank_id=?2 AND mode=?3 AND scope_key=?4 ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![owner,bank,input.mode.as_str(),key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|_|AuthError::Internal)?;
-        let (id,snapshot,state,version)=row.ok_or(AuthError::NotFound)?;
-        Ok(Json(session(&id,&bank,&snapshot,&state,version,input.mode.as_str())?))
+        let row:Option<(String,String,String,i64,String)>=db.query_row("SELECT id,questions,state,version,writer_device FROM practice_sessions WHERE owner_id=?1 AND bank_id=?2 AND mode=?3 AND scope_key=?4 ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![owner,bank,input.mode.as_str(),key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(|_|AuthError::Internal)?;
+        let (id,snapshot,state,version,writer)=row.ok_or(AuthError::NotFound)?;
+        Ok(Json(session(&id,&bank,&snapshot,&state,version,input.mode.as_str(),writer.is_empty() || writer==device)?))
     }).await.map_err(|_|AuthError::Internal)?
 }
 
@@ -227,11 +231,12 @@ pub(crate) async fn save(
         return Err(AuthError::Invalid);
     }
     let owner = account.id().to_owned();
+    let device = account.device_hash().to_owned();
     tokio::task::spawn_blocking(move || {
         let mut db=store.db.lock().map_err(|_|AuthError::Internal)?;
         let tx=db.transaction().map_err(|_|AuthError::Internal)?;
-        let row:Option<(String,String,String,i64)>=tx.query_row("SELECT bank_id,questions,state,version FROM practice_sessions WHERE id=?1 AND owner_id=?2",params![id,owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|_|AuthError::Internal)?;
-        let (bank,snapshot,old_state,version)=row.ok_or(AuthError::NotFound)?;
+        let row:Option<(String,String,String,i64,String)>=tx.query_row("SELECT bank_id,questions,state,version,writer_device FROM practice_sessions WHERE id=?1 AND owner_id=?2",params![id,owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(|_|AuthError::Internal)?;
+        let (bank,snapshot,old_state,version,writer)=row.ok_or(AuthError::NotFound)?;
         let payload=serde_json::to_vec(&json!({"version":input.version,"progress":input.progress})).map_err(|_|AuthError::Internal)?;
         let hash=format!("{:x}",Sha256::digest(&payload));
         let prior:Option<(String,i64)>=tx.query_row("SELECT payload_hash,result_version FROM practice_saves WHERE session_id=?1 AND request_id=?2",params![id,input.request_id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|_|AuthError::Internal)?;
@@ -240,7 +245,7 @@ pub(crate) async fn save(
             // A retry acknowledges the original result without replacing newer state.
             return Ok(Json(json!({"version":result_version,"current_version":version}))); 
         }
-        if input.version!=version { return Err(AuthError::Conflict); }
+        if input.version!=version || (!writer.is_empty() && writer!=device) { return Err(AuthError::Conflict); }
         let questions:Vec<Value>=serde_json::from_str(&snapshot).map_err(|_|AuthError::Internal)?;
         let ids:HashSet<&str>=questions.iter().filter_map(|q|q["id"].as_str()).collect();
         let old:Progress=serde_json::from_str(&old_state).map_err(|_|AuthError::Internal)?;
@@ -255,9 +260,46 @@ pub(crate) async fn save(
             if !submitted.contains(old_id.as_str()) || old.responses.get(old_id)!=progress.responses.get(old_id) { return Err(AuthError::Conflict); }
         }
         let state=serde_json::to_string(progress).map_err(|_|AuthError::Internal)?;
-        tx.execute("UPDATE practice_sessions SET state=?1,version=version+1,updated_at=unixepoch() WHERE id=?2 AND owner_id=?3 AND version=?4",params![state,id,owner,version]).map_err(|_|AuthError::Internal)?;
+        tx.execute("UPDATE practice_sessions SET state=?1,version=version+1,updated_at=unixepoch(),writer_device=?5 WHERE id=?2 AND owner_id=?3 AND version=?4",params![state,id,owner,version,device]).map_err(|_|AuthError::Internal)?;
         tx.execute("INSERT INTO practice_saves(session_id,request_id,payload_hash,result_version) VALUES(?1,?2,?3,?4)",params![id,input.request_id,hash,version+1]).map_err(|_|AuthError::Internal)?;
         tx.commit().map_err(|_|AuthError::Internal)?;
         Ok(Json(json!({"version":version+1,"current_version":version+1,"bank_id":bank})))
+    }).await.map_err(|_|AuthError::Internal)?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Takeover {
+    request_id: String,
+    version: i64,
+}
+
+pub(crate) async fn takeover(
+    State(store): State<AuthStore>,
+    account: AuthenticatedAccount,
+    Path(id): Path<String>,
+    Json(input): Json<Takeover>,
+) -> Result<Json<Value>, AuthError> {
+    if !valid_id(&id) || !valid_id(&input.request_id) || input.version < 0 {
+        return Err(AuthError::Invalid);
+    }
+    let owner = account.id().to_owned();
+    let device = account.device_hash().to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut db=store.db.lock().map_err(|_|AuthError::Internal)?;
+        let tx=db.transaction().map_err(|_|AuthError::Internal)?;
+        let version:Option<i64>=tx.query_row("SELECT version FROM practice_sessions WHERE id=?1 AND owner_id=?2",params![id,owner],|r|r.get(0)).optional().map_err(|_|AuthError::Internal)?;
+        let version=version.ok_or(AuthError::NotFound)?;
+        let hash=format!("{:x}",Sha256::digest(serde_json::to_vec(&("takeover",&device,input.version)).map_err(|_|AuthError::Internal)?));
+        let prior:Option<(String,i64)>=tx.query_row("SELECT payload_hash,result_version FROM practice_saves WHERE session_id=?1 AND request_id=?2",params![id,input.request_id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|_|AuthError::Internal)?;
+        if let Some((prior_hash,result_version))=prior {
+            if prior_hash!=hash { return Err(AuthError::Conflict); }
+            return Ok(Json(json!({"version":result_version,"current_version":version})));
+        }
+        if input.version!=version { return Err(AuthError::Conflict); }
+        tx.execute("UPDATE practice_sessions SET writer_device=?1,version=version+1,updated_at=unixepoch() WHERE id=?2 AND owner_id=?3 AND version=?4",params![device,id,owner,version]).map_err(|_|AuthError::Internal)?;
+        tx.execute("INSERT INTO practice_saves(session_id,request_id,payload_hash,result_version) VALUES(?1,?2,?3,?4)",params![id,input.request_id,hash,version+1]).map_err(|_|AuthError::Internal)?;
+        tx.commit().map_err(|_|AuthError::Internal)?;
+        Ok(Json(json!({"version":version+1,"current_version":version+1})))
     }).await.map_err(|_|AuthError::Internal)?
 }

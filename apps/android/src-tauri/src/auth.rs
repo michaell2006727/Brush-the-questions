@@ -274,6 +274,10 @@ pub async fn document_request(
             format!("api/v1/banks/{id}/practice"),
             Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
         ),
+        "practice_takeover" => (
+            format!("api/v1/practice/{id}/takeover"),
+            Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),
+        ),
         "practice_save" => (
             format!("api/v1/practice/{id}/save"),
             Some(fields.ok_or_else(|| AuthError::new("INVALID_INPUT"))?),

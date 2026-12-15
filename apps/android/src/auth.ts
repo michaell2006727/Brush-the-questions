@@ -8,7 +8,7 @@ export interface OriginalQuestion { id: string; number: string; type: string; st
 export type PracticeMode = 'sequence'|'random'
 export interface PracticeScope { chapters:string[]; types:string[]; count:number; favorites_only?:boolean }
 export interface PracticeProgress { position:number; responses:Record<string,string[]>; submitted:string[]; self_judgments:Record<string,'self-correct'|'self-incorrect'> }
-export interface PracticeSession { id:string; bank_id:string; mode:PracticeMode; questions:OriginalQuestion[]; progress:PracticeProgress; version:number }
+export interface PracticeSession { id:string; bank_id:string; mode:PracticeMode; questions:OriginalQuestion[]; progress:PracticeProgress; version:number; writable:boolean }
 export interface ImportUpload { request_id: string; filename: string; mode: ImportJob['mode']; data: string }
 export interface AuthError { code: string }
 let browserToken: string | null = null
@@ -45,6 +45,9 @@ export const auth = {
   async practiceStart(bank:string,request_id:string,mode:PracticeMode='sequence',scope?:PracticeScope):Promise<PracticeSession> {
     const fields={request_id,mode,...(scope ? {scope} : {})}
     return isTauri() ? invoke('document_request',{kind:'practice_start',id:bank,fields}) : request('banks/'+encodeURIComponent(bank)+'/practice',fields,'')
+  },
+  async practiceTakeover(id:string,fields:{request_id:string;version:number}):Promise<{version:number;current_version:number}> {
+    return isTauri() ? invoke('document_request',{kind:'practice_takeover',id,fields}) : request('practice/'+encodeURIComponent(id)+'/takeover',fields,'')
   },
   async practiceSave(id:string,fields:{request_id:string;version:number;progress:PracticeProgress}):Promise<{version:number;current_version:number}> {
     return isTauri() ? invoke('document_request',{kind:'practice_save',id,fields}) : request('practice/'+encodeURIComponent(id)+'/save',fields,'')
