@@ -46,7 +46,7 @@ pub(crate) async fn save_original(
             .execute(
                 "INSERT INTO bank_attachments (id,bank_id,owner_id,kind,media_type,content)
              SELECT ?1,id,owner_id,'original','application/octet-stream',?2
-             FROM banks WHERE id=?3 AND owner_id=?4",
+             FROM banks WHERE id=?3 AND owner_id=?4 AND deleted_at IS NULL",
                 params![id, content.as_ref(), bank_id, account.id()],
             )
             .map_err(|_| AuthError::Internal)?;
@@ -94,7 +94,7 @@ pub(crate) async fn list(
     tokio::task::spawn_blocking(move || {
         let db = store.db.lock().map_err(|_| AuthError::Internal)?;
         let mut statement = db.prepare(
-            "SELECT id,title,created_at FROM banks WHERE owner_id=?1 ORDER BY created_at DESC,id",
+            "SELECT id,title,created_at FROM banks WHERE owner_id=?1 AND deleted_at IS NULL ORDER BY created_at DESC,id",
         ).map_err(|_| AuthError::Internal)?;
         let rows = statement
             .query_map([account.id()], bank)
@@ -141,7 +141,7 @@ pub(crate) async fn detail(
     tokio::task::spawn_blocking(move || {
         let db = store.db.lock().map_err(|_| AuthError::Internal)?;
         db.query_row(
-            "SELECT id,title,created_at FROM banks WHERE owner_id=?1 AND id=?2",
+            "SELECT id,title,created_at FROM banks WHERE owner_id=?1 AND id=?2 AND deleted_at IS NULL",
             params![account.id(), id],
             bank,
         )
@@ -152,4 +152,35 @@ pub(crate) async fn detail(
     })
     .await
     .map_err(|_| AuthError::Internal)?
+}
+
+/// Read impact from authoritative data before asking for confirmation.
+pub(crate) async fn deletion_impact(
+    State(store): State<AuthStore>,
+    account: AuthenticatedAccount,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, AuthError> {
+    let owner = account.id().to_owned();
+    tokio::task::spawn_blocking(move || {
+        let db=store.db.lock().map_err(|_|AuthError::Internal)?;
+        let title:Option<String>=db.query_row("SELECT title FROM banks WHERE id=?1 AND owner_id=?2 AND deleted_at IS NULL",params![id,owner],|r|r.get(0)).optional().map_err(|_|AuthError::Internal)?;
+        let title=title.ok_or(AuthError::NotFound)?;
+        let questions:i64=db.query_row("SELECT count(DISTINCT question_id) FROM bank_question_revisions WHERE bank_id=?1 AND owner_id=?2",params![id,owner],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
+        let favorites:i64=db.query_row("SELECT count(*) FROM question_favorites WHERE bank_id=?1 AND owner_id=?2",params![id,owner],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
+        let sessions:i64=db.query_row("SELECT count(*) FROM practice_sessions WHERE bank_id=?1 AND owner_id=?2",params![id,owner],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
+        Ok(Json(serde_json::json!({"title":title,"questions":questions,"favorites":favorites,"sessions":sessions})))
+    }).await.map_err(|_|AuthError::Internal)?
+}
+
+pub(crate) async fn delete_bank(
+    State(store): State<AuthStore>,
+    account: AuthenticatedAccount,
+    Path(id): Path<String>,
+) -> Result<StatusCode, AuthError> {
+    let owner = account.id().to_owned();
+    tokio::task::spawn_blocking(move || {
+        let db=store.db.lock().map_err(|_|AuthError::Internal)?;
+        let changed=db.execute("UPDATE banks SET deleted_at=coalesce(deleted_at,unixepoch()) WHERE id=?1 AND owner_id=?2",params![id,owner]).map_err(|_|AuthError::Internal)?;
+        if changed==0 {Err(AuthError::NotFound)} else {Ok(StatusCode::NO_CONTENT)}
+    }).await.map_err(|_|AuthError::Internal)?
 }

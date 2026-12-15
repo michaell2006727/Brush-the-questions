@@ -169,6 +169,34 @@ class ParserTests(unittest.TestCase):
             self.assertTrue(q['stem'].startswith('='))
             self.assertFalse(q['can_grade'])
 
+    def test_xlsx_two_cell_image_marks_every_overlapped_question(self):
+        import openpyxl
+        from openpyxl.drawing.image import Image as SheetImage
+        from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
+        from PIL import Image
+
+        p = self.root / 'images.xlsx'
+        picture = self.root / 'picture.png'
+        Image.new('RGB', (10, 10), 'white').save(picture)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(['题干', 'A', 'B', '答案'])
+        for stem in ('第一题', '第二题', '第三题'):
+            ws.append([stem, '甲', '乙', 'A'])
+        image = SheetImage(str(picture))
+        image.anchor = TwoCellAnchor(_from=AnchorMarker(col=0, row=1), to=AnchorMarker(col=2, row=2))
+        ws.add_image(image)
+        wb.save(p)
+
+        result = parse(p)
+        first, second, third = result['questions']
+        for question in (first, second):
+            self.assertEqual(question['images'], [result['images'][0]['id']])
+            self.assertIn('Excel 图片对应关系需核对', question['issues'])
+            self.assertFalse(question['can_grade'])
+        self.assertEqual(third['images'], [])
+        self.assertTrue(third['can_grade'])
+
     def test_docx_paragraph_order_and_existing_answer(self):
         from docx import Document
         p=self.root/'sample.docx';d=Document()

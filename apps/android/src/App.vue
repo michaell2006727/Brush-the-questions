@@ -8,7 +8,7 @@ import shuffleIcon from '../../android-preview/ui/assets/shuffle.png'
 import layersIcon from '../../android-preview/ui/assets/layers.png'
 const bankView=ref<{closeOverlay:()=>boolean}|null>(null)
 const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习'), modeOrigin = ref('题库')
-const selectedMode=ref<'顺序练习'|'随机练习'|'章节练习'|'收藏练习'>('顺序练习')
+const selectedMode=ref<'顺序练习'|'随机练习'|'章节练习'|'收藏练习'|'背题模式'>('顺序练习')
 const modeCount=ref<number|null>(null), modeSubmitted=ref<number|null>(null), modeSummaryError=ref(false)
 const practiceScope=ref<PracticeScope|undefined>(), practiceOrder=ref<PracticeMode>('sequence')
 function startScoped(scope:PracticeScope,mode:PracticeMode) { practiceScope.value=scope; practiceOrder.value=mode; page.value='题目' }
@@ -24,7 +24,7 @@ async function openBank(id:string) {
     } catch { /* The questions request still provides its own retry/error state. */ }
   }
 }
-import { auth, message, type AuthError, type BankSummary, type Session, type PracticeScope, type PracticeMode } from './auth'
+import { auth, message, type AuthError, type BankSummary, type BankDeletionImpact, type Session, type PracticeScope, type PracticeMode } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
 const page = ref('题库'), previousPage = ref('题库'), pendingTarget = ref('题库')
@@ -86,6 +86,23 @@ const libraryOwner = computed(() => signedIn.value ? session.value?.account.id :
 const banks = ref<BankSummary[] | null>(null)
 const bankError = ref('')
 const bankQuery = ref('')
+const deletingBank=ref<BankSummary|null>(null), deletionImpact=ref<BankDeletionImpact|null>(null), deletionBusy=ref(false), deletionError=ref('')
+async function requestDeletion(bank:BankSummary) {
+  if(deletionBusy.value)return
+  deletingBank.value=bank;deletionImpact.value=null;deletionError.value='';deletionBusy.value=true
+  const owner=libraryOwner.value
+  try {const impact=await auth.bankDeletionImpact(bank.id);if(deletingBank.value?.id===bank.id && libraryOwner.value===owner)deletionImpact.value=impact}
+  catch(e){if(deletingBank.value?.id===bank.id)deletionError.value=message(e)}
+  finally {deletionBusy.value=false}
+}
+async function confirmDeletion() {
+  const bank=deletingBank.value, owner=libraryOwner.value
+  if(!bank || !deletionImpact.value || deletionBusy.value || !owner)return
+  deletionBusy.value=true;deletionError.value=''
+  try {await auth.bankDelete(bank.id);if(libraryOwner.value===owner){banks.value=banks.value?.filter(item=>item.id!==bank.id) ?? null;deletingBank.value=null;notice.value='题库已删除'}}
+  catch(e){deletionError.value=message(e)} finally {deletionBusy.value=false}
+}
+function cancelDeletion() { if(!deletionBusy.value){deletingBank.value=null;deletionError.value=''} }
 const visibleBanks = computed(() => banks.value?.filter(bank =>
   bank.title.toLowerCase().includes(bankQuery.value.trim().toLowerCase())))
 
@@ -177,7 +194,8 @@ onMounted(() => {
   timer = setInterval(foreground, 30000)
   if (isTauri()) void onBackButtonPress(({ canGoBack }) => {
     if (busy.value) return
-    if (loginVisible.value) cancel()
+    if (deletingBank.value) cancelDeletion()
+    else if (loginVisible.value) cancel()
     else if (page.value === '题目') { if (!bankView.value?.closeOverlay()) page.value=['章节练习','收藏练习'].includes(selectedMode.value) ? '练习设置' : '练习方式' }
     else if (page.value === '练习设置') page.value='练习方式'
     else if (page.value === '练习方式') navigate(modeOrigin.value)
@@ -199,7 +217,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
           <div class="count-strip"><b>我的题库<span v-if="signedIn && banks"> · {{ banks.length }} 个</span></b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
           <p v-if="signedIn && bankError" class="feedback" role="status">{{ bankError }}</p>
           <p v-else-if="signedIn && !banks" class="feedback" role="status">正在加载题库…</p>
-          <ul v-else-if="signedIn && visibleBanks?.length" class="bank-list" aria-label="我的题库"><li v-for="bank in visibleBanks" :key="bank.id"><button class="bank-entry" type="button" @click="openBank(bank.id)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><b>{{ bank.title }}</b><span aria-hidden="true">›</span></button></li></ul>
+          <ul v-else-if="signedIn && visibleBanks?.length" class="bank-list" aria-label="我的题库"><li v-for="bank in visibleBanks" :key="bank.id" class="bank-row"><button class="bank-entry" type="button" @click="openBank(bank.id)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><b>{{ bank.title }}</b><span aria-hidden="true">›</span></button><button class="bank-delete" type="button" :aria-label="`删除题库 ${bank.title}`" @click="requestDeletion(bank)">删除</button></li></ul>
           <p v-else-if="signedIn && banks?.length" class="feedback" role="status">没有匹配的题库。</p>
           <section v-else class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </template>
@@ -212,7 +230,7 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
           <section v-else class="empty"><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </section>
         <ImportView v-else-if="page === '导入题目' && session" :key="session.account.id" @open-bank="openBank" />
-        <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary"><strong>{{modeCount===null ? '题量待加载' : `${modeCount} 题`}} · {{modeSummaryError ? '进度暂不可用' : ['章节练习','收藏练习'].includes(selectedMode) ? '选择练习范围' : modeSubmitted===null ? '读取进度中' : `已提交 ${modeSubmitted} 题`}}</strong></div><div class="mode-grid"><button class="mode" :class="{selected:selectedMode==='顺序练习'}" type="button" :aria-pressed="selectedMode==='顺序练习'" @click="selectedMode='顺序练习'"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['顺序']"/></svg><b>顺序练习</b></button><button v-for="mode in laterModes" :key="mode.name" class="mode" :class="{selected:selectedMode===mode.name}" type="button" :disabled="!['随机练习','章节练习','收藏练习'].includes(mode.name)" :aria-pressed="['随机练习','章节练习','收藏练习'].includes(mode.name) ? selectedMode===mode.name : undefined" @click="mode.name==='随机练习' ? selectedMode='随机练习' : mode.name==='章节练习' ? selectedMode='章节练习' : mode.name==='收藏练习' ? selectedMode='收藏练习' : null"><img v-if="mode.image" class="icon" :src="mode.image" alt=""><svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[mode.icon!]"/></svg><b>{{mode.name}}</b><small v-if="!['随机练习','章节练习','收藏练习'].includes(mode.name)">后续开放</small></button></div><button class="primary" type="button" @click="page=['章节练习','收藏练习'].includes(selectedMode) ? '练习设置' : '题目'">开始练习</button></section>
+        <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary"><strong>{{modeCount===null ? '题量待加载' : `${modeCount} 题`}} · {{modeSummaryError ? '进度暂不可用' : ['章节练习','收藏练习'].includes(selectedMode) ? '选择练习范围' : modeSubmitted===null ? '读取进度中' : `已提交 ${modeSubmitted} 题`}}</strong></div><div class="mode-grid"><button class="mode" :class="{selected:selectedMode==='顺序练习'}" type="button" :aria-pressed="selectedMode==='顺序练习'" @click="selectedMode='顺序练习'"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['顺序']"/></svg><b>顺序练习</b></button><button v-for="mode in laterModes" :key="mode.name" class="mode" :class="{selected:selectedMode===mode.name}" type="button" :disabled="!['随机练习','章节练习','收藏练习','背题模式'].includes(mode.name)" :aria-pressed="['随机练习','章节练习','收藏练习','背题模式'].includes(mode.name) ? selectedMode===mode.name : undefined" @click="mode.name==='随机练习' ? selectedMode='随机练习' : mode.name==='章节练习' ? selectedMode='章节练习' : mode.name==='收藏练习' ? selectedMode='收藏练习' : mode.name==='背题模式' ? selectedMode='背题模式' : null"><img v-if="mode.image" class="icon" :src="mode.image" alt=""><svg v-else class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[mode.icon!]"/></svg><b>{{mode.name}}</b><small v-if="!['随机练习','章节练习','收藏练习','背题模式'].includes(mode.name)">后续开放</small></button></div><button class="primary" type="button" @click="page=['章节练习','收藏练习'].includes(selectedMode) ? '练习设置' : '题目'">开始练习</button></section>
         <PracticeConfig v-else-if="page === '练习设置' && selectedBank && signedIn" :bank-id="selectedBank" :bank-title="selectedBankTitle" :initial-scope="practiceScope" :initial-mode="practiceOrder" :favorites-only="selectedMode==='收藏练习'" @back="page='练习方式'" @start="startScoped" />
         <BankView v-else-if="page === '题目' && selectedBank && signedIn" ref="bankView" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" :mode="selectedMode" :scope="['章节练习','收藏练习'].includes(selectedMode) ? practiceScope : undefined" :order="practiceOrder" @back="page=['章节练习','收藏练习'].includes(selectedMode) ? '练习设置' : '练习方式'" />
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
@@ -221,11 +239,22 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
         <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
         <output v-if="notice" class="feedback" role="status">{{ notice }}</output>
       </main>
+      <div v-if="deletingBank" class="delete-backdrop" @click.self="cancelDeletion">
+        <div class="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-bank-title">
+          <h2 id="delete-bank-title">删除题库？</h2>
+          <p v-if="deletionBusy && !deletionImpact">正在读取题库影响…</p>
+          <template v-if="deletionImpact"><p>“{{deletionImpact.title}}” · {{deletionImpact.questions}} 题 · {{deletionImpact.favorites}} 条收藏 · {{deletionImpact.sessions}} 个练习会话。</p><p>删除后题库将从列表移除，已有练习不能继续作答。原文件和历史快照会保留。</p></template>
+          <p v-if="deletionError" role="alert">{{deletionError}} <button v-if="!deletionImpact" type="button" @click="requestDeletion(deletingBank)">重试</button></p>
+          <div class="delete-actions"><button type="button" :disabled="deletionBusy" @click="cancelDeletion">取消</button><button type="button" :disabled="deletionBusy || !deletionImpact" @click="confirmDeletion">{{deletionBusy && deletionImpact ? '删除中…' : '确认删除'}}</button></div>
+        </div>
+      </div>
       <nav v-if="page !== '题目' && page !== '练习设置' && page !== '练习方式'" ref="navElement" aria-label="主导航" :data-dragging="navPosition !== null ? '' : undefined" @pointerdown="navDown" @pointermove="navMove" @pointerup="navEnd($event,true)" @pointercancel="navEnd($event,false)" @lostpointercapture="navEnd($event,false)"><span class="nav-glass" :style="{ transform: `translateX(${(navPosition ?? activeTab) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (page === '导入题目' && tab === '题库') || (page === '练习方式' && tab === modeOrigin) ? 'page' : undefined" @click="navClick($event,tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
     </template>
   </div>
 </template>
 
-<style scoped>.bank-entry,.practice-bank{width:100%;display:flex;align-items:center;gap:14px;padding:10px 14px;border:1px solid #dfe1e6;background:#fafbfc;border-radius:14px;text-align:left;min-height:48px;font:inherit;margin-bottom:8px;color:#141517;transition:transform .13s ease,box-shadow .13s ease}.bank-entry b,.practice-bank b{flex:1;min-width:0;overflow-wrap:anywhere}.bank-entry span,.practice-bank span{display:grid;place-items:center;width:23px;height:23px;border-radius:50%;background:#222;color:white;font-size:20px}.bank-entry:active,.practice-bank:active{transform:scale(.975)}.resume{background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px;padding:16px}.resume h2{margin:0 0 6px}.resume p{color:#575960;margin:0;font-size:14px}.section-title{margin:18px 3px 9px}.practice-list{padding:4px;background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px}.practice-bank{border:0;border-radius:8px;background:transparent;margin:0}.practice-bank+.practice-bank{border-top:1px solid #dfe1e6}.practice-bank span{background:none;color:#50535a}.wrong-home .search{background:#e6e8ed;box-shadow:none}.segments{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0 14px}.segments button{border:0;border-radius:999px;min-height:37px;background:#fafbfc}.profile-account,.profile-stats,.profile-panel{background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px;padding:14px;box-shadow:0 4px 12px #191f2f10}.profile-account{display:flex;align-items:center;gap:14px}.profile-account>.icon{width:41px;height:41px;border-radius:10px;background:#eceef2;padding:8px}.profile-account small{display:block;margin-top:3px}.profile-stats{margin-top:12px}.profile-stats h2{margin:0 0 8px}.profile-stats p{margin:0;color:#575960;font-size:14px}.profile-panel{padding:0 14px}.profile-panel button{width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;border:0;background:none;min-height:48px;color:#141517}.profile-panel button+button{border-top:1px solid #dfe1e6}.profile-panel button:disabled{opacity:.55}.mode-page>p{color:#141517;font-size:17px;font-weight:700;margin:15px 4px 7px}.mode-page h2{font-size:24px;overflow-wrap:anywhere}.mode-summary{border-radius:14px;background:#fff;padding:16px;margin:12px 0}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:19px 0 20px}.mode{position:relative;min-height:80px;justify-content:center;border:1px solid transparent;border-radius:15px;background:#fafbfc;color:#171717;display:flex;align-items:center;gap:10px;padding:15px;text-align:left}.mode.selected{border-color:#171717}.mode:disabled{opacity:.55}.mode .icon{width:30px;height:30px;object-fit:contain}.mode small{position:absolute;right:9px;bottom:5px;font-size:10px;white-space:nowrap}.practice-main{padding:0;overflow:hidden;display:flex;flex-direction:column}
+<style scoped>
+.bank-row{display:flex;align-items:stretch;gap:7px;margin-bottom:8px}.bank-row .bank-entry{margin:0;flex:1;min-width:0}.bank-delete{min-width:52px;border:1px solid #dfe1e6;border-radius:14px;background:#fafbfc;color:#a43d3d;font:inherit}.delete-backdrop{position:fixed;z-index:20;inset:0;padding:24px;display:grid;place-items:center;background:#0007}.delete-dialog{width:min(100%,330px);padding:22px;border-radius:20px;background:#fafbfc}.delete-dialog h2{font-size:19px}.delete-dialog p{font-size:14px;line-height:1.6;color:#555965;overflow-wrap:anywhere}.delete-actions{display:flex;justify-content:flex-end;gap:10px}.delete-actions button{min-height:44px;border:0;padding:0 15px;border-radius:99px}.delete-actions button:last-child{background:#171717;color:white}.delete-actions button:disabled{opacity:.5}
+.bank-entry,.practice-bank{width:100%;display:flex;align-items:center;gap:14px;padding:10px 14px;border:1px solid #dfe1e6;background:#fafbfc;border-radius:14px;text-align:left;min-height:48px;font:inherit;margin-bottom:8px;color:#141517;transition:transform .13s ease,box-shadow .13s ease}.bank-entry b,.practice-bank b{flex:1;min-width:0;overflow-wrap:anywhere}.bank-entry span,.practice-bank span{display:grid;place-items:center;width:23px;height:23px;border-radius:50%;background:#222;color:white;font-size:20px}.bank-entry:active,.practice-bank:active{transform:scale(.975)}.resume{background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px;padding:16px}.resume h2{margin:0 0 6px}.resume p{color:#575960;margin:0;font-size:14px}.section-title{margin:18px 3px 9px}.practice-list{padding:4px;background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px}.practice-bank{border:0;border-radius:8px;background:transparent;margin:0}.practice-bank+.practice-bank{border-top:1px solid #dfe1e6}.practice-bank span{background:none;color:#50535a}.wrong-home .search{background:#e6e8ed;box-shadow:none}.segments{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0 14px}.segments button{border:0;border-radius:999px;min-height:37px;background:#fafbfc}.profile-account,.profile-stats,.profile-panel{background:rgba(255,255,255,.65);border:1px solid #e1e3e994;border-radius:16px;padding:14px;box-shadow:0 4px 12px #191f2f10}.profile-account{display:flex;align-items:center;gap:14px}.profile-account>.icon{width:41px;height:41px;border-radius:10px;background:#eceef2;padding:8px}.profile-account small{display:block;margin-top:3px}.profile-stats{margin-top:12px}.profile-stats h2{margin:0 0 8px}.profile-stats p{margin:0;color:#575960;font-size:14px}.profile-panel{padding:0 14px}.profile-panel button{width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;border:0;background:none;min-height:48px;color:#141517}.profile-panel button+button{border-top:1px solid #dfe1e6}.profile-panel button:disabled{opacity:.55}.mode-page>p{color:#141517;font-size:17px;font-weight:700;margin:15px 4px 7px}.mode-page h2{font-size:24px;overflow-wrap:anywhere}.mode-summary{border-radius:14px;background:#fff;padding:16px;margin:12px 0}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:19px 0 20px}.mode{position:relative;min-height:80px;justify-content:center;border:1px solid transparent;border-radius:15px;background:#fafbfc;color:#171717;display:flex;align-items:center;gap:10px;padding:15px;text-align:left}.mode.selected{border-color:#171717}.mode:disabled{opacity:.55}.mode .icon{width:30px;height:30px;object-fit:contain}.mode small{position:absolute;right:9px;bottom:5px;font-size:10px;white-space:nowrap}.practice-main{padding:0;overflow:hidden;display:flex;flex-direction:column}
 nav{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}nav[data-dragging] .nav-glass{transition:none}@media(prefers-reduced-motion:reduce){.bank-entry,.practice-bank,.nav-glass{transition:none}}ul[aria-label="我的题库"]{list-style:none;padding:0;margin:0}
 </style>
