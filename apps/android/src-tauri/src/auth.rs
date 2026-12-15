@@ -83,6 +83,8 @@ impl AuthState {
                     | "INVALID_CREDENTIALS"
                     | "ACCOUNT_EXISTS"
                     | "UNAUTHORIZED"
+                    | "NOT_FOUND"
+                    | "VERSION_CONFLICT"
                     | "RATE_LIMITED"),
                 ) => code,
                 _ => "UNAVAILABLE",
