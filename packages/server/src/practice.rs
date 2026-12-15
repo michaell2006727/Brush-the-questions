@@ -1,18 +1,42 @@
 use crate::auth::{random_id, AuthError, AuthStore, AuthenticatedAccount};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json,
 };
+use rand::seq::SliceRandom;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Mode {
+    #[default]
+    Sequence,
+    Random,
+}
+impl Mode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sequence => "sequence",
+            Self::Random => "random",
+        }
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Start {
     request_id: String,
+    #[serde(default)]
+    mode: Mode,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModeQuery {
+    #[serde(default)]
+    mode: Mode,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -41,9 +65,10 @@ fn session(
     snapshot: &str,
     state: &str,
     version: i64,
+    mode: &str,
 ) -> Result<Value, AuthError> {
     Ok(
-        json!({"id":id,"bank_id":bank,"questions":serde_json::from_str::<Value>(snapshot).map_err(|_|AuthError::Internal)?,"progress":serde_json::from_str::<Value>(state).map_err(|_|AuthError::Internal)?,"version":version}),
+        json!({"id":id,"bank_id":bank,"mode":mode,"questions":serde_json::from_str::<Value>(snapshot).map_err(|_|AuthError::Internal)?,"progress":serde_json::from_str::<Value>(state).map_err(|_|AuthError::Internal)?,"version":version}),
     )
 }
 
@@ -60,24 +85,25 @@ pub(crate) async fn start(
     tokio::task::spawn_blocking(move || {
         let mut db=store.db.lock().map_err(|_|AuthError::Internal)?;
         let tx=db.transaction().map_err(|_|AuthError::Internal)?;
-        let existing:Option<(String,String,String,String,i64)>=tx.query_row("SELECT id,bank_id,questions,state,version FROM practice_sessions WHERE owner_id=?1 AND request_id=?2",params![owner,input.request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(|_|AuthError::Internal)?;
-        if let Some((id,old_bank,snapshot,state,version))=existing {
-            if old_bank!=bank { return Err(AuthError::Conflict); }
-            return Ok(Json(session(&id,&old_bank,&snapshot,&state,version)?));
+        let existing:Option<(String,String,String,String,i64,String)>=tx.query_row("SELECT id,bank_id,questions,state,version,mode FROM practice_sessions WHERE owner_id=?1 AND request_id=?2",params![owner,input.request_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional().map_err(|_|AuthError::Internal)?;
+        if let Some((id,old_bank,snapshot,state,version,old_mode))=existing {
+            if old_bank!=bank || old_mode!=input.mode.as_str() { return Err(AuthError::Conflict); }
+            return Ok(Json(session(&id,&old_bank,&snapshot,&state,version,&old_mode)?));
         }
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM banks WHERE id=?1 AND owner_id=?2)",params![bank,owner],|r|r.get(0)).map_err(|_|AuthError::Internal)?;
         if !exists { return Err(AuthError::NotFound); }
-        let questions={
+        let mut questions={
             let mut stmt=tx.prepare("SELECT r.original_payload FROM bank_question_revisions r WHERE r.bank_id=?1 AND r.owner_id=?2 AND r.revision=(SELECT max(t.revision) FROM bank_question_revisions t WHERE t.bank_id=r.bank_id AND t.question_id=r.question_id) ORDER BY r.rowid").map_err(|_|AuthError::Internal)?;
             let rows=stmt.query_map(params![bank,owner],|r|r.get::<_,String>(0)).map_err(|_|AuthError::Internal)?;
             let mut questions=Vec::new(); for row in rows { questions.push(serde_json::from_str::<Value>(&row.map_err(|_|AuthError::Internal)?).map_err(|_|AuthError::Internal)?); } questions
         };
         if questions.is_empty() || questions.len()>2000 { return Err(AuthError::Invalid); }
+        if input.mode==Mode::Random { questions.shuffle(&mut rand::thread_rng()); }
         let id=random_id(16); let snapshot=serde_json::to_string(&questions).map_err(|_|AuthError::Internal)?;
         let state=serde_json::to_string(&Progress{position:0,responses:HashMap::new(),submitted:Vec::new(),self_judgments:HashMap::new()}).map_err(|_|AuthError::Internal)?;
-        tx.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state) VALUES(?1,?2,?3,?4,?5,?6)",params![id,owner,bank,input.request_id,snapshot,state]).map_err(|_|AuthError::Internal)?;
+        tx.execute("INSERT INTO practice_sessions(id,owner_id,bank_id,request_id,questions,state,mode) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,owner,bank,input.request_id,snapshot,state,input.mode.as_str()]).map_err(|_|AuthError::Internal)?;
         tx.commit().map_err(|_|AuthError::Internal)?;
-        Ok(Json(session(&id,&bank,&snapshot,&state,0)?))
+        Ok(Json(session(&id,&bank,&snapshot,&state,0,input.mode.as_str())?))
     }).await.map_err(|_|AuthError::Internal)?
 }
 
@@ -85,6 +111,7 @@ pub(crate) async fn latest(
     State(store): State<AuthStore>,
     account: AuthenticatedAccount,
     Path(bank): Path<String>,
+    Query(query): Query<ModeQuery>,
 ) -> Result<Json<Value>, AuthError> {
     if !valid_id(&bank) {
         return Err(AuthError::Invalid);
@@ -92,9 +119,9 @@ pub(crate) async fn latest(
     let owner = account.id().to_owned();
     tokio::task::spawn_blocking(move || {
         let db=store.db.lock().map_err(|_|AuthError::Internal)?;
-        let row:Option<(String,String,String,i64)>=db.query_row("SELECT id,questions,state,version FROM practice_sessions WHERE owner_id=?1 AND bank_id=?2 ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![owner,bank],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|_|AuthError::Internal)?;
+        let row:Option<(String,String,String,i64)>=db.query_row("SELECT id,questions,state,version FROM practice_sessions WHERE owner_id=?1 AND bank_id=?2 AND mode=?3 ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![owner,bank,query.mode.as_str()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|_|AuthError::Internal)?;
         let (id,snapshot,state,version)=row.ok_or(AuthError::NotFound)?;
-        Ok(Json(session(&id,&bank,&snapshot,&state,version)?))
+        Ok(Json(session(&id,&bank,&snapshot,&state,version,query.mode.as_str())?))
     }).await.map_err(|_|AuthError::Internal)?
 }
 

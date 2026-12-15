@@ -174,9 +174,9 @@ impl AuthStore {
         let path = path.as_ref();
         let db = Connection::open(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (1..6).contains(&version) {
+        if (1..7).contains(&version) {
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            let backup = path.with_extension(format!("pre-v6-{stamp}.sqlite"));
+            let backup = path.with_extension(format!("pre-v7-{stamp}.sqlite"));
             db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
         }
         Self::with_clock(
@@ -197,7 +197,7 @@ impl AuthStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 6 {
+        if version > 7 {
             return Err("Unsupported authentication database version".into());
         }
         if version == 0 {
@@ -279,6 +279,17 @@ impl AuthStore {
         db.prepare(
             "SELECT id,owner_id,bank_id,questions,state,version FROM practice_sessions LIMIT 0",
         )?;
+        if version < 7 {
+            let transaction = db.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/007_practice_mode.sql"))?;
+            transaction.commit()?;
+        }
+        db.query_row(
+            "SELECT version FROM schema_migrations WHERE version=7",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        db.prepare("SELECT mode FROM practice_sessions LIMIT 0")?;
         db.execute_batch("PRAGMA journal_mode=WAL;")?;
         let dummy_hash =
             password_hash(&random_id(32)).map_err(|_| "Password hasher unavailable")?;
