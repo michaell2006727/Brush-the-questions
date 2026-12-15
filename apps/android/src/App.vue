@@ -3,8 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AccountView from './AccountView.vue'
 import ImportView from './ImportView.vue'
 import BankView from './BankView.vue'
-const selectedBank = ref<string | null>(null)
-function openBank(id:string) { selectedBank.value=id; page.value='题目' }
+const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习')
+function openBank(id:string) { selectedBankTitle.value=banks.value?.find(bank=>bank.id===id)?.title ?? '题库练习'; selectedBank.value=id; page.value='练习方式' }
 import { auth, message, type AuthError, type BankSummary, type Session } from './auth'
 import { invoke, isTauri, type PluginListener } from '@tauri-apps/api/core'
 import { onBackButtonPress } from '@tauri-apps/api/app'
@@ -112,8 +112,8 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
   <div class="shell" :data-page="page">
     <AccountView v-if="loginVisible" @cancel="cancel" @success="authenticated" @busy="busy = $event" />
     <template v-else>
-      <header><button v-if="(page === '导入题目' || page === '题目')" class="import-back" type="button" aria-label="返回题库" @click="navigate('题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
-      <main>
+      <header v-if="page !== '题目'"><button v-if="(page === '导入题目' || page === '题目' || page === '练习方式')" class="import-back" type="button" aria-label="返回题库" @click="navigate('题库')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h12"/></svg></button><h1>{{ page }}</h1><button v-if="page !== '导入题目'" class="account-entry" type="button" @click="requireAccount('我的')">{{ signedIn ? session?.account.username : '登录 / 注册' }}</button></header>
+      <main :class="{ 'practice-main': page === '题目' }">
         <template v-if="page === '题库'">
           <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['搜索']"/></svg><input v-model="bankQuery" type="search" aria-label="搜索题库" placeholder="搜索题库"></label>
           <div class="count-strip"><b>我的题库<span v-if="signedIn && banks"> · {{ banks.length }} 个</span></b><button class="light-button" type="button" @click="requireAccount('导入题目')">导入</button></div>
@@ -124,15 +124,18 @@ onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibili
           <section v-else class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths['题库']"/></svg><h2>暂无题库</h2><p>导入文档后即可开始练习。</p><button class="primary empty-button" type="button" @click="requireAccount('导入题目')">导入文档</button></section>
         </template>
         <ImportView v-else-if="page === '导入题目' && session" :key="session.account.id" @open-bank="openBank" />
-        <BankView v-else-if="page === '题目' && selectedBank && signedIn" :key="session!.account.id + selectedBank" :bank-id="selectedBank" />
+        <section v-else-if="page === '练习方式' && selectedBank && signedIn" class="mode-page"><p>选择练习方式</p><h2>{{selectedBankTitle}}</h2><div class="mode-summary">顺序练习</div><div class="mode-grid"><button class="mode selected" type="button" aria-pressed="true">☰ <b>顺序练习</b></button><button v-for="mode in ['随机练习','章节练习','收藏练习','背题模式','模拟考试']" :key="mode" class="mode" type="button" disabled><span>◇</span><b>{{mode}}</b><small>后续开放</small></button></div><button class="primary" type="button" @click="page='题目'">开始练习</button></section>
+        <BankView v-else-if="page === '题目' && selectedBank && signedIn" :key="session!.account.id + selectedBank" :bank-id="selectedBank" :bank-title="selectedBankTitle" @back="page='练习方式'" />
         <section v-else-if="!signedIn" class="empty"><h2>请重新登录</h2><button class="primary" type="button" @click="requireAccount(page)">登录</button></section>
         <section v-else-if="page === '我的'" class="empty"><h2>{{ session?.account.username }}</h2><p>已登录</p><button class="primary" type="button" :disabled="busy" @click="logout">{{ busy ? '请稍候…' : '退出登录' }}</button></section>
         <section v-else class="empty"><h2>功能准备中</h2><p>{{ page === '导入题目' ? '导入功能将在后续版本开放。' : '题库与练习功能将在后续版本开放。' }}</p></section>
         <output v-if="notice" class="feedback" role="status">{{ notice }}</output>
       </main>
-      <nav aria-label="主导航"><span class="nav-glass" :style="{ transform: `translateX(${Math.max(0, tabs.indexOf(page)) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (tab === '题库' && page === '导入题目') ? 'page' : undefined" @click="navigate(tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
+      <nav v-if="page !== '题目'" aria-label="主导航"><span class="nav-glass" :style="{ transform: `translateX(${Math.max(0, tabs.indexOf(page)) * 100}%)` }" aria-hidden="true"></span><button v-for="tab in tabs" :key="tab" type="button" :aria-current="page === tab || (tab === '题库' && page === '导入题目') ? 'page' : undefined" @click="navigate(tab)"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path :d="iconPaths[tab]"/></svg><b>{{ tab }}</b></span></button></nav>
     </template>
   </div>
 </template>
 
-<style scoped>.bank-entry{width:100%;padding:18px 14px;border:0;background:#fafbfc;border-radius:14px;text-align:left;min-height:56px;font:inherit;margin-bottom:10px;overflow-wrap:anywhere}.bank-entry span{display:block;font-size:12px;color:#737780;margin-top:5px}</style>
+<style scoped>.bank-entry{width:100%;padding:18px 14px;border:0;background:#fafbfc;border-radius:14px;text-align:left;min-height:56px;font:inherit;margin-bottom:10px;overflow-wrap:anywhere}.bank-entry span{display:block;font-size:12px;color:#737780;margin-top:5px}.mode-page>p{color:#626773;font-size:13px;margin:8px 2px}.mode-page h2{font-size:24px;overflow-wrap:anywhere}.mode-summary{border-radius:14px;background:#fff;padding:16px;margin:12px 0}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mode{min-height:80px;border:1px solid transparent;border-radius:15px;background:#fafbfc;color:#171717;display:flex;align-items:center;gap:10px;padding:15px;text-align:left}.mode.selected{border-color:#171717}.mode:disabled{opacity:.55}.mode small{font-size:11px;margin-left:auto}.practice-main{padding:0;overflow:hidden;display:flex;flex-direction:column}
+.bank-entry{color:#141517}ul[aria-label="我的题库"]{list-style:none;padding:0;margin:0}
+</style>
