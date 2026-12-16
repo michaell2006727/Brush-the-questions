@@ -14,6 +14,7 @@ const preview = ref<{sheet:string;headers:string[];sample_rows:string[][]}[]>([]
 const fields = ref<Record<string,string>>({})
 const mappingFields = {stem:'题干',answer:'答案',analysis:'原解析',chapter:'章节',type:'题型',A:'选项 A',B:'选项 B',C:'选项 C',D:'选项 D',E:'选项 E',F:'选项 F',G:'选项 G',H:'选项 H'}
 let poll: ReturnType<typeof setInterval>
+const initialLoading = ref(true)
 let loading = false
 let active = true
 const maxBytes = 10 * 1024 * 1024
@@ -41,7 +42,7 @@ async function load() {
     listError.value = ''
   } catch (error) {
     if (active) listError.value = message(error)
-  } finally { loading = false }
+  } finally { loading = false; initialLoading.value=false }
 }
 
 function encode(file: File): Promise<string> {
@@ -182,12 +183,13 @@ function validateFile(name: string, size: number, file: NonNullable<typeof selec
     <button v-if="selected && mode" class="primary" type="button" :disabled="busy" @click="upload">{{ uploading ? '正在上传…' : retryUpload ? '重试上传' : '上传文件' }}</button>
     <h2 class="history-title">导入记录</h2>
     <p v-if="listError" role="status">{{ listError }} <button type="button" @click="load">重新加载</button></p>
+    <p v-else-if="initialLoading" class="empty-history" role="status">正在加载导入记录…</p>
     <p v-else-if="!jobs.length" class="empty-history">暂无导入记录</p>
     <ul v-if="jobs.length" aria-label="导入任务">
       <li v-for="job in jobs" :key="job.id">
         <svg class="record-icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 2h12l7 7v18a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3Zm12 0v8h7"/></svg>
         <div class="record-info"><strong>{{ job.filename }}</strong><span>{{ statusText[job.status] }} · {{ job.mode === 'direct' ? '直接生成' : 'AI 生成' }}</span></div>
-        <div class="record-actions"><button v-if="job.bank_id" type="button" @click="emit('openBank', job.bank_id)">查看题库</button><button v-if="job.status === 'mapping'" type="button" @click="openMapping(job)">选择字段</button><button v-if="['uploaded','queued','processing','canceled','failed'].includes(job.status)" type="button" :disabled="busy" @click="changeJob(job)">{{ ['uploaded','queued','processing'].includes(job.status) ? '取消任务' : '重试任务' }}</button><button type="button" :disabled="busy" @click="deleting = job">删除</button></div>
+        <div class="record-actions"><button v-if="job.bank_id" type="button" @click="emit('openBank', job.bank_id)">查看题库</button><button v-if="job.status === 'mapping'" type="button" @click="openMapping(job)">选择字段</button><button v-if="['uploaded','queued','processing','canceled','failed'].includes(job.status)" type="button" :disabled="busy" @click="changeJob(job)">{{ ['uploaded','queued','processing'].includes(job.status) ? '取消任务' : '重试任务' }}</button><button class="record-delete" type="button" :disabled="busy" @click="deleting = job">删除</button></div>
       <p v-if="job.error" class="job-error">{{job.error}}</p><p v-if="job.question_count" class="job-error">{{job.question_count}} 题 · {{job.issue_count}} 题需核对</p></li>
     </ul>
     <section v-if="mappingJob" class="mapping-panel"><h2>选择表格字段</h2><p>各工作表需使用相同列顺序。</p><details v-for="p in preview" :key="p.sheet"><summary>{{p.sheet}}</summary><pre>{{p.headers}}
@@ -213,7 +215,8 @@ function validateFile(name: string, size: number, file: NonNullable<typeof selec
 .history-title { margin:25px 4px 14px; font-size:20px; }.empty-history { color:#777b84; font-size:14px; margin:0 4px; }
 ul { list-style:none; padding:0; margin:0; display:grid; gap:9px; }
 li { flex-wrap:wrap; background:#fafbfc; border-radius:16px; padding:14px 12px; display:flex; align-items:center; gap:10px; box-shadow:0 5px 16px #2025300b; }
-.record-icon { width:28px; height:28px; flex:none; }.record-info { min-width:0; flex:1; display:grid; gap:4px; }.record-info strong { font-size:15px; overflow-wrap:anywhere; }.record-info span { color:#555965; font-size:12px; line-height:1.4; }.record-actions { display:flex; gap:5px; }.record-actions button { border:0; border-radius:99px; min-height:40px; padding:4px 9px; white-space:nowrap; background:#f0f1f4; font-size:12px; font-weight:600; }
+.record-icon { width:28px; height:28px; flex:none; }.record-info { min-width:0; flex:1; display:grid; gap:4px; }.record-info strong { font-size:15px; overflow-wrap:anywhere; }.record-info span { color:#555965; font-size:12px; line-height:1.4; }.record-actions { display:flex; flex-wrap:wrap; gap:8px; flex-basis:100%; margin-left:38px; }.record-actions button { border:0; border-radius:99px; min-height:44px; padding:6px 14px; color:#171717; white-space:nowrap; background:#f0f1f4; font-size:12px; font-weight:600; }
+.record-actions .record-delete{background:transparent;color:#93404a;}
 .dialog-backdrop { position:fixed; z-index:10; inset:0; padding:24px; display:grid; place-items:center; background:#0007; }.dialog { width:min(100%,330px); padding:22px; border-radius:20px; background:#fafbfc; }.dialog h2 { font-size:19px; }.dialog p { font-size:14px; line-height:1.6; color:#555965; }.dialog div { display:flex; justify-content:flex-end; gap:10px; }.dialog button { min-height:44px; border:0; padding:0 15px; border-radius:99px; }.dialog button:last-child { background:#171717; color:white; }
 @media (max-width:350px) { li { flex-wrap:wrap; }.record-actions { margin-left:38px; } }
 </style>
