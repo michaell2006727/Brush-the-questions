@@ -4,7 +4,7 @@ import AccountView from './AccountView.vue'
 import ImportView from './ImportView.vue'
 import BankView from './BankView.vue'
 import PracticeConfig from './PracticeConfig.vue'
-import shuffleIcon from '../../android-preview/ui/assets/shuffle.png'
+import shuffleIcon from './assets/shuffle.png'
 
 const bankView=ref<{closeOverlay:()=>boolean}|null>(null)
 const selectedBank = ref<string | null>(null), selectedBankTitle = ref('题库练习'), modeOrigin = ref('题库')

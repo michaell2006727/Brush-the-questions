@@ -40,9 +40,9 @@ bash scripts/build-ios.sh
 
 ## 文档解析环境
 
-未合并的多格式导入实现保留在其原分支。切回该功能分支后，可以在 `build/mac-venv` 建立 Python 虚拟环境并安装 `packages/document-worker/requirements.txt`。OCR 依赖随该文件安装；旧 DOC 转换需要 LibreOffice，可通过 `BRUSH_SOFFICE=/Applications/LibreOffice.app/Contents/MacOS/soffice` 指定。
+当前源码已包含 packages/document-worker，可在 `build/mac-venv` 建立 Python 虚拟环境并安装 `packages/document-worker/requirements.txt`。OCR 依赖随该文件安装；旧 DOC 转换需要 LibreOffice，可通过 `BRUSH_SOFFICE=/Applications/LibreOffice.app/Contents/MacOS/soffice` 指定。
 
-按用户确认，iOS 分支依赖原多格式导入分支的本地检查点 `c4954fb`，以保持与 12 月 9 日 Android 版本一致；原工作同时保留在本地 stash 和忽略目录 `build/before-ios38`。iOS 分支需要先合入或重定基于该前置工作后再合入主分支。
+根目录执行 `bash scripts/start-document-dev.sh` 启动默认18331端口的解析服务，再执行 `pnpm dev`。Vite将 `/api/v1` 代理到本机后端，自定义端口用 `BRUSH_DEV_API_URL`；旧检查点和备份不再作为新开发入口，已有stash/私人数据保留。
 
 ## 当前验证和限制
 

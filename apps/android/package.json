@@ -4,12 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare-preview": "node ../../scripts/prepare-preview.mjs --without-preview",
-    "dev": "pnpm prepare-preview && vite --host 127.0.0.1",
-    "build": "pnpm prepare-preview && vue-tsc --noEmit && vite build",
+    "dev": "pnpm prepare-assets && vite --host 127.0.0.1",
+    "build": "pnpm prepare-assets && vue-tsc --noEmit && vite build",
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview --host 127.0.0.1",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "prepare-assets": "node ../../scripts/prepare-client-assets.mjs"
   },
   "dependencies": {
     "@brush/shared": "workspace:*",

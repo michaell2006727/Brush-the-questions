@@ -1,5 +1,5 @@
 // Adapted from Exameow frontend/vite.config.ts, baseline 17246a5.
-// Only Vue remains; no OCR model downloads, external plugins or API proxy.
+// Vue client only; same-origin browser development uses the local API.
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
@@ -15,6 +15,12 @@ export default defineConfig({
     emptyOutDir: true,
   },
   clearScreen: false,
-  server: { port: 5273, strictPort: true },
+  server: {
+    port: 5273,
+    strictPort: true,
+    proxy: {
+      '/api/v1': { target: process.env.BRUSH_DEV_API_URL || 'http://127.0.0.1:18331' },
+    },
+  },
   envPrefix: ['VITE_'],
 })
