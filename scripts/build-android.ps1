@@ -72,9 +72,7 @@ try {
                     Set-Content -LiteralPath $tauriActivity -Encoding utf8NoBOM
             }
         }
-        (Get-Content -LiteralPath (Join-Path $projectRoot 'apps/android-preview/MainActivity.kt') -Raw).
-            Replace('package com.brushquestions.uipreview', 'package com.brushquestions.authpreview') |
-            Set-Content -LiteralPath $activity -Encoding utf8NoBOM
+        Copy-Item -LiteralPath (Join-Path $source 'MainActivity.kt') -Destination $activity -Force
         Copy-Item -LiteralPath (Join-Path $source 'CredentialStorePlugin.kt') -Destination (Join-Path (Split-Path $activity) 'CredentialStorePlugin.kt') -Force
         $resourceXml = Join-Path $stagedRust 'gen/android/app/src/main/res/xml'
         New-Item -ItemType Directory -Force -Path $resourceXml | Out-Null

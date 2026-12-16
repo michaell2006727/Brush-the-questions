@@ -2,7 +2,6 @@
 resolver = "2"
 members = ["packages/model", "packages/server", "packages/ios-native", "apps/android/src-tauri"]
 default-members = ["packages/model", "packages/server"]
-exclude = ["apps/android-preview/src-tauri"]
 
 [workspace.package]
 version = "0.3.0"

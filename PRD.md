@@ -59,7 +59,7 @@
 
 唯一开发目录 `E:\shuati`；现行入口为本PRD、[协作规范](AGENTS.md)、[项目说明](README.md)、[Android环境](docs/android-environment.md)、[Mac/iOS环境](docs/mac-ios-environment.md)及对应GitHub Issue/PR。临时诊断/旧稿在忽略的build，私人原件与备份不公开上传。
 
-PR #70是页面修复的独立草稿，本次文档分支只增加#71对应差异；前置未合入时按依赖草稿PR处理，合入后调整基线重验。保留main、中文分支、单Issue范围、用户人工合并与不得直接推main等规则。文档与BMad初始化不授权部署、付费批量调用或自动合并。
+PR #70是页面修复的独立草稿，需求整合#71及后续结构清理#72分别使用独立依赖分支/草稿PR；前置未合入时保持依赖关系，合入后调整基线重验。保留main、中文分支、单Issue范围、用户人工合并与不得直接推main等规则。文档与BMad初始化不授权部署、付费批量调用或自动合并。
 
 ## 1. 背景、目标与成功标准
 
@@ -171,7 +171,7 @@ Android 交付签名 APK；iPhone 先采用已授权的个人开发团队真机�
 
 ### 5.1 当前界面与页面职责
 
-以用户 2026-12-16 本轮截图确认的正式 Vue 界面为基线，保持紧凑黑白风格；样式在 [style.css](apps/android/src/style.css)，页面行为在 [App.vue](apps/android/src/App.vue)、[ImportView.vue](apps/android/src/ImportView.vue)、[BankView.vue](apps/android/src/BankView.vue) 和 [PracticeConfig.vue](apps/android/src/PracticeConfig.vue)。历史体验目录 `apps/android-preview/ui` 不代表当前导入页、数据或业务能力。
+以用户 2026-12-16 本轮截图确认的正式 Vue 界面为基线，保持紧凑黑白风格；样式在 [style.css](apps/android/src/style.css)，页面行为在 [App.vue](apps/android/src/App.vue)、[ImportView.vue](apps/android/src/ImportView.vue)、[BankView.vue](apps/android/src/BankView.vue) 和 [PracticeConfig.vue](apps/android/src/PracticeConfig.vue)。历史体验工程已在结构清理中移出当前源码，旧界面可从Git历史和本地归档回查，不再作为正式入口。
 
 底栏固定为**题库 / 练习 / 错题 / 我的**。入口位置、图文布局和同一颗玻璃选中胶囊保持一致；点击滑至目标，横拖跟手、松开切页、取消回到当前项。导入归题库、练习设置归练习；做题、模考和全屏图片可收起底栏，保留返回路径。
 
@@ -788,4 +788,4 @@ AC-14/16补充：360/390/430 CSS px核对四主页、练习方式、长题干/�
 
 历史构建、认证过程、一次性调研、旧稿与私人样本保留在本地忽略目录或Git历史，不重复公开上传。需求变化直接改所属正文、相应验收与Issue；架构实现和环境证据维护现行文件，不另造一套竞争需求源。
 
-当前根协作规范/README的01/02、iOS延后等历史状态仍需按独立差异稿同步，不据此恢复已被用户替代的产品规则；未同步的地方本PRD明确区分冲突，人工合并/数据保护等未被替代的治理规则继续遵守。
+当前根协作规范的01/02、iOS延后等历史状态仍需按独立差异稿同步，不据此恢复已被用户替代的产品规则；未同步的地方本PRD明确区分冲突，人工合并/数据保护等未被替代的治理规则继续遵守。

@@ -1,4 +1,4 @@
-package com.brushquestions.uipreview
+package com.brushquestions.authpreview
 
 import android.graphics.Color
 import android.os.Bundle

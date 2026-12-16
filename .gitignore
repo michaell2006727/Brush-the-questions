@@ -43,3 +43,7 @@ __pycache__/
 config/ios.local.env
 packages/ios-native/.tauri/
 packages/ios-native/ios/.build/
+
+# Local BMad runtime, machine-specific configuration and planning output
+_bmad/
+_bmad-output/
